@@ -170,7 +170,9 @@ const SMGChunked = (() => {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      parts.push(value);
+      // Wrap each chunk in its own Blob: the browser moves it into blob storage
+      // (paged to disk when large) instead of keeping the whole file in the JS heap.
+      parts.push(new Blob([value]));
     }
     return new Blob(parts, { type });
   }

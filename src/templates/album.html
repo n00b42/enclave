@@ -18,6 +18,9 @@
     </div>
     <div class="album-actions">
         <a href="{{ url_for('album.upload_media', album_id=album.id) }}" class="btn">+ Upload</a>
+        <button type="button" class="btn btn-secondary album-more-toggle" data-menu-toggle="album-more"
+                aria-controls="album-more" aria-expanded="false" aria-label="More actions">⋯</button>
+        <div id="album-more" class="album-more menu-panel">
         {% if is_owner %}
         <a href="{{ url_for('album.edit_album', album_id=album.id) }}" class="btn btn-secondary">Edit</a>
         <a href="{{ url_for('album.share_album', album_id=album.id) }}" class="btn btn-secondary">Share</a>
@@ -30,6 +33,7 @@
         </form>
         {% endif %}
         <a href="{{ url_for('gallery.dashboard') }}" class="btn btn-secondary">Back</a>
+        </div>
     </div>
 </div>
 

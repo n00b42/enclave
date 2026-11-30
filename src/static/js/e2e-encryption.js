@@ -456,13 +456,29 @@ const e2eStream = (() => {
 /** In-memory fallback limit when streaming is unavailable (protects the tab). */
 const E2E_IN_MEMORY_LIMIT = 512 * 1024 * 1024;
 
+/**
+ * Mobile browsers hand downloads to the system download manager, which fetches
+ * the URL from the network itself and bypasses the service worker (Chrome on
+ * Android then saves the server's 404 page as "<name>.html"). There, downloads
+ * are decrypted in the page into a Blob, which the browser keeps in its blob
+ * storage (paged to disk) and can save.
+ */
+function e2eDownloadsBypassServiceWorker() {
+  // Android tablets report mobile: false, so check the platform as well.
+  if (navigator.userAgentData) return navigator.userAgentData.mobile || navigator.userAgentData.platform === 'Android';
+  const ua = navigator.userAgent;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
+    || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); // iPadOS reports as Mac
+}
+
 /** Decrypt and save a media file under its original name. */
 async function e2eDownloadMedia(mediaId, privateKey) {
   const info = await e2e.mediaFileInfo(mediaId, privateKey);
-  let href = await e2eStream.url(info, { download: true });
+  const viaBlob = e2eDownloadsBypassServiceWorker();
+  let href = viaBlob ? null : await e2eStream.url(info, { download: true });
   let objectUrl = null;
   if (!href) {
-    if (info.plainSize > E2E_IN_MEMORY_LIMIT) {
+    if (!viaBlob && info.plainSize > E2E_IN_MEMORY_LIMIT) {
       throw new Error('This file is too large to decrypt without the service worker. Reload the page and try again.');
     }
     const blob = await SMGChunked.decryptToBlob(await e2e._decryptInfo(info), info.mime);

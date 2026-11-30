@@ -39,8 +39,13 @@
 >
 <div class="container">
     <header>
-        <h1>🔒 Secure Media Gallery</h1>
-        <nav>
+        <h1>🔒 <span class="header-title-long">Secure Media </span>Gallery</h1>
+        {% if current_user.is_authenticated %}
+        <span id="e2e-status" class="loading">⏳ Setting up E2E…</span>
+        {% endif %}
+        <button type="button" class="nav-menu-toggle" data-menu-toggle="main-nav"
+                aria-controls="main-nav" aria-expanded="false" aria-label="Menu">☰</button>
+        <nav id="main-nav" class="menu-panel">
             {% if current_user.is_authenticated %}
                 <span>Welcome, {{ current_user.username }}!</span>
                 <a href="{{ url_for('gallery.dashboard') }}">Dashboard</a>
@@ -49,7 +54,6 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="nav-button">Logout</button>
                 </form>
-                <span id="e2e-status" class="loading">⏳ Setting up E2E…</span>
             {% else %}
                 <a href="{{ url_for('auth.login') }}">Login</a>
                 <a href="{{ url_for('auth.register') }}">Register</a>
@@ -99,7 +103,10 @@
   const labels = { auto: 'Theme: automatic (follows the system)', light: 'Theme: light', dark: 'Theme: dark' };
   const render = () => {
     const choice = document.documentElement.dataset.themeChoice || 'auto';
-    button.textContent = icons[choice];
+    const label = document.createElement('span');
+    label.className = 'theme-toggle-label';
+    label.textContent = labels[choice].replace(/ \(.*\)$/, '');
+    button.replaceChildren(icons[choice], label); // label only shown in the mobile menu
     button.title = labels[choice];
   };
   button.addEventListener('click', () => {
@@ -116,6 +123,29 @@
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register({{ url_for('gallery.service_worker') | tojson }}).catch(() => {});
 }
+
+// Collapsible menus on small screens: <button data-menu-toggle="panel-id">.
+// The panel gets .open; a click outside or Escape closes it again.
+(() => {
+  const toggles = () => document.querySelectorAll('[data-menu-toggle]');
+  const setOpen = (button, open) => {
+    document.getElementById(button.dataset.menuToggle)?.classList.toggle('open', open);
+    button.setAttribute('aria-expanded', String(open));
+  };
+  document.addEventListener('click', (event) => {
+    const clicked = event.target.closest('[data-menu-toggle]');
+    for (const button of toggles()) {
+      if (button === clicked) {
+        setOpen(button, button.getAttribute('aria-expanded') !== 'true');
+      } else if (!document.getElementById(button.dataset.menuToggle)?.contains(event.target)) {
+        setOpen(button, false);
+      }
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') for (const button of toggles()) setOpen(button, false);
+  });
+})();
 
 // Confirmation for destructive forms: <form data-confirm="Really?">.
 // (Replaces inline submit-handler attributes, which the CSP blocks — and which were

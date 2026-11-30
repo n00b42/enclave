@@ -13,7 +13,7 @@ their names or your password.
 - **Key fingerprints**: verify the people you share with, to detect key substitution
 - **Images and videos of any size**: JPG, PNG, GIF, BMP, WebP, MP4, AVI, MOV, MKV, WebM. Files are encrypted and uploaded in 4 MB pieces with a progress bar; interrupted uploads resume where they stopped
 - **Streaming playback**: videos start immediately and can be seeked, even multi-GB files; nothing is decrypted to disk
-- **Download**: every file can be downloaded decrypted, under its original name, streamed straight to disk
+- **Download**: every file can be downloaded decrypted, under its original name, streamed straight to disk (on phones the file is decrypted first and then saved, since mobile download managers bypass the service worker)
 - **Invite-only registration**, rate-limited login, strict Content-Security-Policy
 - **Light and dark theme** (automatic or chosen with the 🌓 button), full-width photo grid
 - **Installable app (PWA)** on phones and desktops; needs HTTPS (or `localhost`)

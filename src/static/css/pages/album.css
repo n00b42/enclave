@@ -30,6 +30,71 @@
     flex-wrap: wrap;
 }
 
+/* Desktop: all actions inline. Phones: "+ Upload" plus a "⋯" dropdown. */
+.album-more {
+    display: contents;
+}
+
+.album-more-toggle {
+    display: none;
+}
+
+@media (max-width: 760px) {
+    .album-header {
+        margin-bottom: 16px;
+        padding-bottom: 14px;
+        gap: 10px;
+    }
+
+    .album-info h2 {
+        margin-bottom: 4px;
+    }
+
+    .album-actions {
+        position: relative;
+        gap: 8px;
+        margin-left: auto;
+    }
+
+    .album-actions .btn {
+        padding: 8px 14px;
+    }
+
+    .album-more-toggle {
+        display: inline-block;
+        font-size: 16px;
+        line-height: 1;
+    }
+
+    .album-more {
+        display: none;
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        z-index: 50;
+        min-width: 180px;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px;
+        background: var(--surface-elevated);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: var(--card-shadow);
+    }
+
+    .album-more.open {
+        display: flex;
+    }
+
+    .album-more .btn,
+    .album-more .album-delete-form .btn {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border-radius: 8px;
+    }
+}
+
 .album-delete-form {
     margin: 0;
 }

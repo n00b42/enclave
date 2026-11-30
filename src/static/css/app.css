@@ -129,7 +129,6 @@ header {
     color: white;
     padding: 22px 26px;
     display: flex;
-    justify-content: space-between;
     align-items: center;
     gap: 16px;
     flex-wrap: wrap;
@@ -139,6 +138,7 @@ header h1 {
     font-family: 'Space Grotesk', ui-sans-serif, sans-serif;
     font-size: clamp(22px, 3vw, 29px);
     letter-spacing: -0.01em;
+    margin-right: auto;
 }
 
 header nav {
@@ -146,6 +146,13 @@ header nav {
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+}
+
+/* Desktop: title | nav | status. On phones the nav collapses behind ☰. */
+header #e2e-status { order: 2; }
+
+.nav-menu-toggle {
+    display: none;
 }
 
 header nav > span {
@@ -387,6 +394,7 @@ button,
     border: none;
     border-radius: 999px;
     cursor: pointer;
+    font-family: inherit;
     font-size: 14px;
     font-weight: 700;
     letter-spacing: 0.01em;
@@ -458,23 +466,81 @@ a:hover {
     }
 
     header {
-        padding: 16px;
-        align-items: flex-start;
-    }
-
-    header nav {
-        width: 100%;
-        align-items: center;
+        padding: 10px 12px 10px 16px;
         gap: 8px;
     }
 
-    header nav > span {
-        width: 100%;
-        margin: 0;
+    header h1 {
+        font-size: 20px;
+        white-space: nowrap;
     }
 
-    #e2e-status {
+    .header-title-long {
+        display: none;
+    }
+
+    header #e2e-status {
         margin-left: 0;
+        order: 0;
+        min-width: 0;
+        max-width: 45vw;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: block;
+    }
+
+    .nav-menu-toggle {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        color: #f6fffc;
+        padding: 6px 12px;
+        font-size: 18px;
+        line-height: 1;
+    }
+
+    .nav-menu-toggle:hover {
+        transform: none;
+        box-shadow: none;
+    }
+
+    .nav-menu-toggle[aria-expanded="true"] {
+        background: rgba(255, 255, 255, 0.22);
+    }
+
+    /* Collapsed menu: full-width list below the header row when opened. */
+    header nav {
+        display: none;
+        order: 3;
+        width: 100%;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding-top: 6px;
+    }
+
+    header nav.open {
+        display: flex;
+    }
+
+    header nav > span {
+        margin: 0 0 2px;
+        font-size: 14px;
+    }
+
+    header nav a,
+    header nav .nav-button,
+    header nav .theme-toggle {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border-radius: 10px;
+        padding: 10px 14px;
+    }
+
+    header nav .nav-form {
+        display: block;
     }
 
     form {
@@ -549,6 +615,19 @@ header nav .theme-toggle {
     font-size: 15px;
     font-weight: 400;
     line-height: 1;
+}
+
+.theme-toggle-label {
+    display: none;
+}
+
+@media (max-width: 760px) {
+    .theme-toggle-label {
+        display: inline;
+        margin-left: 8px;
+        font-size: 14px;
+        font-weight: 600;
+    }
 }
 
 header nav .theme-toggle:hover {
