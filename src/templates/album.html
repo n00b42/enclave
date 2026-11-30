@@ -80,7 +80,7 @@
         <div class="media-info-popover is-hidden" id="info-popover-{{ item.id }}"></div>
 
         {% if item.file_type == 'video' %}
-        <span class="media-type-badge">🎬</span>
+        <span class="media-play-indicator" aria-hidden="true"></span>
         {% endif %}
     </div>
     {% endfor %}
@@ -116,6 +116,7 @@
     const cards = Array.from(document.querySelectorAll('.media-card'));
     const cardIds = Array.from(document.querySelectorAll('.media-card')).map(card => parseInt(card.dataset.mediaId));
     let currentLightboxMediaId = null;
+    let lightboxSeq = 0; // bumped on every open/close; slower loads for older items are dropped
 
     function escapeHtml(value) {
         return String(value || '')
@@ -220,8 +221,6 @@
                     </linearGradient>
                 </defs>
                 <rect width="640" height="640" rx="28" fill="url(#videoGrad)"/>
-                <circle cx="320" cy="300" r="108" fill="rgba(255,255,255,0.14)"/>
-                <polygon points="288,238 288,362 392,300" fill="#ffffff"/>
                 <text x="320" y="510" text-anchor="middle" fill="#e5e7eb" font-size="64" font-family="Arial, sans-serif" font-weight="700">${label}</text>
             </svg>
         `;
@@ -300,6 +299,7 @@
             img.alt = filename;
             img.setAttribute('aria-label', filename);
             card.insertBefore(img, overlay);
+            card.classList.add('has-thumb'); // shows the play indicator
             posterCache[mediaId] = poster;
             overlay.style.display = '';
             return;
@@ -340,13 +340,8 @@
 
     // Videos are streamed: the service worker decrypts only the chunks the player
     // asks for, so playback starts immediately and seeking works for any size.
+    // Returns a URL the caller owns (must be released with releaseUrl).
     async function loadLightboxVideo(mediaId) {
-        if (lightboxOwnsUrl && lightboxCurrentUrl) {
-            releaseUrl(lightboxCurrentUrl);
-            lightboxCurrentUrl = null;
-            lightboxOwnsUrl = false;
-        }
-
         const info = await e2e.mediaFileInfo(mediaId, privateKey);
         let url = await e2eStream.url(info);
         if (!url) {
@@ -355,8 +350,6 @@
             }
             url = (await e2e.fetchAndDecrypt(mediaId, privateKey)).url;
         }
-        lightboxCurrentUrl = url;
-        lightboxOwnsUrl = true;
         return url;
     }
 
@@ -380,6 +373,16 @@
         const filenameLbl= document.getElementById('lightbox-filename');
         const infoPanel  = document.getElementById('lightbox-info-panel');
         currentLightboxMediaId = mediaId;
+        const seq = ++lightboxSeq;
+        const stale = () => seq !== lightboxSeq;
+
+        // Stop and free whatever was shown before (switching items).
+        resetVideo(vid);
+        img.removeAttribute('src');
+        if (lightboxOwnsUrl && lightboxCurrentUrl) releaseUrl(lightboxCurrentUrl);
+        lightboxCurrentUrl = null;
+        lightboxOwnsUrl = false;
+        filenameLbl.textContent = '';
 
         img.style.display = 'none';
         vid.style.display = 'none';
@@ -396,22 +399,29 @@
         let cached = decryptedCache[mediaId];
         if (!cached && fileType === 'image') {
             await decryptAndShowThumb(mediaId, fileType);
+            if (stale()) return;
             cached = decryptedCache[mediaId];
         }
 
         if (!cached && fileType === 'video') {
+            let url;
             try {
-                lightboxCurrentUrl = await loadLightboxVideo(mediaId);
+                url = await loadLightboxVideo(mediaId);
             } catch (err) {
+                if (stale()) return;
                 spinner.style.display = 'none';
                 alert(`Could not play this video: ${err.message}`);
                 window.closeLightbox();
                 return;
             }
+            if (stale()) { releaseUrl(url); return; }
+            lightboxCurrentUrl = url;
+            lightboxOwnsUrl = true;
         } else if (!cached) {
+            if (stale()) return;
             spinner.style.display = 'none';
             alert('Could not decrypt this file.');
-            lb.classList.remove('active');
+            window.closeLightbox();
             return;
         }
 
@@ -436,6 +446,7 @@
     window.closeLightbox = function() {
         const lb = document.getElementById('lightbox');
         const infoPanel = document.getElementById('lightbox-info-panel');
+        lightboxSeq += 1;
         lb.classList.remove('active');
         const vid = document.getElementById('lightbox-vid');
         resetVideo(vid);
@@ -539,6 +550,69 @@
             document.getElementById('lightbox-info-toggle').click();
         }
     });
+
+    // ── Swipe in the lightbox: left/right = next/previous, down = close ────
+    (() => {
+        const lb = document.getElementById('lightbox');
+        const shown = () => [document.getElementById('lightbox-img'), document.getElementById('lightbox-vid')]
+            .find((el) => el.style.display !== 'none');
+        let start = null; // { x, y, el, axis }
+
+        const setOffset = (el, dx, dy) => {
+            if (!el) return;
+            el.style.transform = dx || dy ? `translate(${dx}px, ${dy}px)` : '';
+            el.style.opacity = dy > 0 ? String(Math.max(0.3, 1 - dy / 400)) : '';
+        };
+
+        lb.addEventListener('touchstart', (event) => {
+            start = null;
+            if (event.touches.length !== 1 || (window.visualViewport?.scale ?? 1) > 1.01) return;
+            if (event.target.closest('button, #lightbox-info-panel')) return;
+            const touch = event.touches[0];
+            const el = shown();
+            // Leave the video's control bar (seek slider) alone.
+            if (el?.tagName === 'VIDEO') {
+                const rect = el.getBoundingClientRect();
+                if (touch.clientY > rect.bottom - 70) return;
+            }
+            start = { x: touch.clientX, y: touch.clientY, el, axis: null };
+        }, { passive: true });
+
+        lb.addEventListener('touchmove', (event) => {
+            if (!start) return;
+            const touch = event.touches[0];
+            const dx = touch.clientX - start.x;
+            const dy = touch.clientY - start.y;
+            if (!start.axis) {
+                if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+                start.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+                lb.classList.add('swiping');
+            }
+            if (start.axis === 'x') setOffset(start.el, dx, 0);
+            else setOffset(start.el, 0, Math.max(0, dy));
+        }, { passive: true });
+
+        const finish = (event) => {
+            if (!start) return;
+            const { el, axis } = start;
+            const touch = event.changedTouches[0];
+            const dx = touch.clientX - start.x;
+            const dy = touch.clientY - start.y;
+            start = null;
+            lb.classList.remove('swiping');
+            if (axis === 'x' && Math.abs(dx) > Math.min(80, window.innerWidth * 0.2)) {
+                setOffset(el, 0, 0);
+                openAdjacentMedia(dx < 0 ? 1 : -1);
+            } else if (axis === 'y' && dy > 120) {
+                setOffset(el, 0, 0);
+                window.closeLightbox();
+            } else {
+                setOffset(el, 0, 0); // snap back (animated)
+            }
+        };
+        lb.addEventListener('touchend', finish);
+        lb.addEventListener('touchcancel', finish);
+    })();
 
     // ── Decrypt all thumbnails (in parallel, capped per type) ─────────────
 

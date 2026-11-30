@@ -234,15 +234,55 @@
     display: none;
 }
 
-.media-type-badge {
+/* Play button on video thumbnails (decorative; the whole card opens the video). */
+.media-play-indicator {
     position: absolute;
-    top: 8px;
-    right: 8px;
-    background: rgba(0, 0, 0, 0.6);
-    color: white;
-    padding: 3px 8px;
-    border-radius: 3px;
-    font-size: 11px;
+    top: 50%;
+    left: 50%;
+    width: 56px;
+    height: 56px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.5);
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+
+.media-card:not(.has-thumb) .media-play-indicator {
+    display: none;
+}
+
+.media-play-indicator::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 55%;
+    transform: translate(-50%, -50%);
+    border-style: solid;
+    border-width: 11px 0 11px 18px;
+    border-color: transparent transparent transparent #fff;
+}
+
+/* Lightbox open: freeze the page behind it. */
+html:has(body.lightbox-open),
+body.lightbox-open {
+    overflow: hidden;
+}
+
+#lightbox {
+    overscroll-behavior: contain;
+    touch-action: pinch-zoom; /* horizontal swipes go to the page script */
+}
+
+#lightbox-img,
+#lightbox video {
+    transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+#lightbox.swiping #lightbox-img,
+#lightbox.swiping video {
+    transition: none;
 }
 
 .empty-state {

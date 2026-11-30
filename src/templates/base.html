@@ -41,7 +41,7 @@
     <header>
         <h1>🔒 <span class="header-title-long">Secure Media </span>Gallery</h1>
         {% if current_user.is_authenticated %}
-        <span id="e2e-status" class="loading">⏳ Setting up E2E…</span>
+        <span id="e2e-status" class="loading is-hidden" role="status">⏳ Setting up E2E…</span>
         {% endif %}
         <button type="button" class="nav-menu-toggle" data-menu-toggle="main-nav"
                 aria-controls="main-nav" aria-expanded="false" aria-label="Menu">☰</button>
@@ -192,15 +192,20 @@ document.addEventListener('submit', (event) => {
     return;
   }
 
+  // The status pill stays hidden while all is well: it appears only if setup
+  // takes noticeably long, or when something needs the user's attention.
   function setStatus(state, text) {
     statusEl.className = state;
     statusEl.textContent = text;
   }
+  setTimeout(() => {
+    if (statusEl.classList.contains('loading')) statusEl.classList.remove('is-hidden');
+  }, 1000);
 
   function finish(privateKey) {
     window.__e2ePrivateKey = privateKey;
     window.__e2eReady = true;
-    if (privateKey) setStatus('ready', '🔐 Ready');
+    if (privateKey) setStatus('ready is-hidden', '🔐 Ready');
     window.dispatchEvent(new Event('e2e-ready'));
   }
 
