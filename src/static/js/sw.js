@@ -47,6 +47,8 @@ async function cachedStatic(request) {
   return response;
 }
 
+// Shown when a page load fails (no network, or the server is restarting).
+// The installed app has no reload button, so the page retries by itself.
 const OFFLINE_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -55,10 +57,36 @@ const OFFLINE_PAGE = `<!DOCTYPE html>
   body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh;
          margin: 0; background: #121316; color: #e4e5e8; text-align: center; padding: 24px; }
   p { color: #9a9ea7; }
+  button { margin-top: 12px; padding: 10px 22px; border: 0; border-radius: 999px; font: inherit;
+           font-weight: 700; background: #0f766e; color: #fff; cursor: pointer; }
 </style></head>
-<body><div><h1>🔒 You're offline</h1>
-<p>The gallery needs a connection to load your encrypted files.<br>Reconnect and reload the page.</p>
-</div></body></html>`;
+<body><div><h1>🔒 Can't reach the gallery</h1>
+<p>You're offline, or the server is restarting.<br>Retrying automatically…</p>
+<button type="button" id="retry">Try again</button>
+</div>
+<script>
+  const retry = () => location.reload();
+  document.getElementById('retry').addEventListener('click', retry);
+  addEventListener('online', retry);
+  addEventListener('pageshow', (e) => { if (e.persisted) retry(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) retry(); });
+  setInterval(() => { if (navigator.onLine && !document.hidden) retry(); }, 5000);
+</script></body></html>`;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Page loads: retry briefly (server restart, network waking up) before showing the offline page. */
+async function navigate(request) {
+  for (const delay of [0, 1000, 2000]) {
+    if (delay) await sleep(delay);
+    try {
+      return await fetch(request);
+    } catch { /* network error: try again */ }
+  }
+  return new Response(OFFLINE_PAGE, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
 
 // ── Decrypting stream endpoint ─────────────────────────────────────────────
 
@@ -182,8 +210,6 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(() => new Response(OFFLINE_PAGE, {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
-    })));
+    event.respondWith(navigate(request));
   }
 });
