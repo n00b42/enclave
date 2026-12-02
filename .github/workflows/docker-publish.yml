@@ -1,6 +1,6 @@
 # Test, then build and publish the container image to GitHub Container Registry.
 #
-#   push to main      -> ghcr.io/<owner>/secure-media-gallery:edge
+#   push to main      -> ghcr.io/<owner>/enclave:edge
 #   tag v1.2.3        -> :1.2.3, :1.2, :1 and :latest
 #
 # Uses the built-in GITHUB_TOKEN; no secrets to configure. After the first run,

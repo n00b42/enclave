@@ -26,7 +26,7 @@ poetry run mypy src            # type check
 ## Container
 
 - `Dockerfile` (two stages), `docker/entrypoint.sh` (ownership, generated `SECRET_KEY`, database setup, first invite), `docker/run_as.py` (drops root to `PUID:PGID`), `docker/manage` (management commands as that user), `docker/gunicorn.conf.py` (server defaults)
-- Unraid template: `unraid/secure-media-gallery.xml`. CI/publishing: `.github/workflows/docker-publish.yml`. 
+- Unraid template: `unraid/enclave.xml`. CI/publishing: `.github/workflows/docker-publish.yml`. 
 
 ## Dependencies
 

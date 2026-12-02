@@ -20,9 +20,9 @@ RUN poetry install --only main --no-root
 # ── Runtime stage: only Python, the venv and the app (no Poetry, no pip cache) ──
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.title="Secure Media Gallery" \
+LABEL org.opencontainers.image.title="Enclave" \
       org.opencontainers.image.description="End-to-end encrypted photo and video albums" \
-      org.opencontainers.image.source="https://github.com/n00b42/secure-media-gallery" \
+      org.opencontainers.image.source="https://github.com/n00b42/enclave" \
       org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

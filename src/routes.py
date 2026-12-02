@@ -566,8 +566,8 @@ def web_manifest():
     response = jsonify(
         {
             'id': '/',
-            'name': 'Secure Media Gallery',
-            'short_name': 'Gallery',
+            'name': 'Enclave',
+            'short_name': 'Enclave',
             'description': 'End-to-end encrypted photo and video albums',
             'start_url': url_for('gallery.dashboard'),
             'scope': '/',

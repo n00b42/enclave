@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Utility script for managing the Secure Media Gallery"""
+"""Utility script for managing the Enclave"""
 
 import getpass
 import os
@@ -217,7 +217,7 @@ def human_size(value):
         value /= 1024
 
 
-USAGE = """Secure Media Gallery management
+USAGE = """Enclave management
 
 Usage: python src/manage.py <command> [args]
 

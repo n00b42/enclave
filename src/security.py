@@ -25,7 +25,7 @@ from src.extensions import db
 # Account key derivation — MUST stay identical to src/static/js/e2e-encryption.js
 # ---------------------------------------------------------------------------
 #
-#   master   = Argon2id(NFC(password), salt="secure-media-gallery|v3|" + username,
+#   master   = Argon2id(NFC(password), salt="enclave|v3|" + username,
 #                       memory 64 MiB, 3 passes, 1 lane, 32 bytes)
 #   auth_key = HKDF-SHA256(master, salt=HKDF_SALT, info="auth")  -> sent to server (hex)
 #   wrap_key = HKDF-SHA256(master, salt=HKDF_SALT, info="wrap")  -> never leaves the browser
@@ -38,8 +38,8 @@ from src.extensions import db
 ARGON2_MEMORY_KIB = 64 * 1024
 ARGON2_PASSES = 3
 ARGON2_LANES = 1
-KDF_SALT_PREFIX = 'secure-media-gallery|v3|'
-HKDF_SALT = b'secure-media-gallery|hkdf|v2'
+KDF_SALT_PREFIX = 'enclave|v3|'
+HKDF_SALT = b'enclave|hkdf|v2'
 MIN_PASSWORD_LENGTH = 8
 
 AUTH_KEY_RE = re.compile(r'^[0-9a-f]{64}$')

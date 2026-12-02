@@ -10,7 +10,7 @@ import pytest
 
 # Configure BEFORE the app is imported (config is read at import time).
 os.environ['APP_ENV'] = 'testing'
-DATA_DIR = tempfile.mkdtemp(prefix='smg-test-data-')
+DATA_DIR = tempfile.mkdtemp(prefix='enclave-test-data-')
 os.environ['DATA_DIR'] = DATA_DIR
 UPLOAD_DIR = os.path.join(DATA_DIR, 'uploads')
 os.makedirs(UPLOAD_DIR)

@@ -17,7 +17,7 @@
 // Replaced by the /sw.js route with the content-hashed URL of chunked-file.js.
 importScripts('__CHUNKED_FILE_URL__');
 
-const STATIC_CACHE = 'smg-static-v1';
+const STATIC_CACHE = 'enclave-static-v1';
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -52,7 +52,7 @@ async function cachedStatic(request) {
 const OFFLINE_PAGE = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Offline - Secure Media Gallery</title>
+<title>Offline - Enclave</title>
 <style>
   body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh;
          margin: 0; background: #121316; color: #e4e5e8; text-align: center; padding: 24px; }
@@ -110,8 +110,8 @@ async function prepare(info) {
     cipherSize: info.cipherSize,
     mime: info.mime || 'application/octet-stream',
     filename: info.filename || 'download',
-    fetchCipher: SMGChunked.mediaFetcher(info.mediaId),
-    cache: new SMGChunked.ChunkCache(8), // last 8 decrypted chunks (32 MiB) of this file
+    fetchCipher: EnclaveChunked.mediaFetcher(info.mediaId),
+    cache: new EnclaveChunked.ChunkCache(8), // last 8 decrypted chunks (32 MiB) of this file
   };
 }
 
@@ -120,7 +120,7 @@ function askClient(client, token) {
     const channel = new MessageChannel();
     const timer = setTimeout(() => resolve(null), 2000);
     channel.port1.onmessage = (event) => { clearTimeout(timer); resolve(event.data); };
-    client.postMessage({ type: 'smg-need-stream', token }, [channel.port2]);
+    client.postMessage({ type: 'enclave-need-stream', token }, [channel.port2]);
   });
 }
 
@@ -140,13 +140,13 @@ async function lookupStream(token) {
 
 self.addEventListener('message', (event) => {
   const data = event.data || {};
-  if (data.type === 'smg-register-stream') {
+  if (data.type === 'enclave-register-stream') {
     streams.set(data.token, prepare(data.info));
     streams.get(data.token).then(
       () => event.ports[0]?.postMessage('ok'),
       () => event.ports[0]?.postMessage('error'),
     );
-  } else if (data.type === 'smg-release-stream') {
+  } else if (data.type === 'enclave-release-stream') {
     streams.delete(data.token);
   }
 });
@@ -159,7 +159,7 @@ function contentDisposition(filename) {
 async function streamResponse(request, token, download) {
   const info = await lookupStream(token);
   if (!info) return new Response('Unknown or expired stream', { status: 404 });
-  const { plainSize } = SMGChunked.layout(info.cipherSize, info.chunkSize);
+  const { plainSize } = EnclaveChunked.layout(info.cipherSize, info.chunkSize);
   const headers = {
     'Content-Type': info.mime,
     'Accept-Ranges': 'bytes',
@@ -188,7 +188,7 @@ async function streamResponse(request, token, download) {
     headers['Content-Range'] = `bytes ${start}-${end}/${plainSize}`;
   }
   headers['Content-Length'] = String(plainSize === 0 ? 0 : end - start + 1);
-  const body = plainSize === 0 ? null : SMGChunked.decryptRange(info, start, end);
+  const body = plainSize === 0 ? null : EnclaveChunked.decryptRange(info, start, end);
   return new Response(body, { status, headers });
 }
 

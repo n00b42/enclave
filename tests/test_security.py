@@ -872,7 +872,7 @@ def test_account_keys_use_argon2id():
     assert (ARGON2_MEMORY_KIB, ARGON2_PASSES, ARGON2_LANES) == (65536, 3, 1)
     master = hash_secret_raw(
         b'correct horse',
-        b'secure-media-gallery|v3|alice',
+        b'enclave|v3|alice',
         time_cost=3,
         memory_cost=65536,
         parallelism=1,

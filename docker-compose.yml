@@ -1,7 +1,7 @@
 services:
   web:
     # Published image (GitHub Actions); "docker compose build" builds it locally instead.
-    image: ghcr.io/n00b42/secure-media-gallery:latest
+    image: ghcr.io/n00b42/enclave:latest
     build: .
     ports:
       # Only reachable from this host: put the HTTPS reverse proxy in front.
@@ -29,8 +29,8 @@ services:
       # Server tuning, e.g. "--workers 4 --threads 8"
       GUNICORN_CMD_ARGS: ${GUNICORN_CMD_ARGS:-}
     volumes:
-      - gallery-data:/data
+      - enclave-data:/data
     restart: unless-stopped
 
 volumes:
-  gallery-data:
+  enclave-data:

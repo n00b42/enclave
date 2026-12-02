@@ -475,10 +475,6 @@ a:hover {
         white-space: nowrap;
     }
 
-    .header-title-long {
-        display: none;
-    }
-
     header #e2e-status {
         margin-left: 0;
         order: 0;

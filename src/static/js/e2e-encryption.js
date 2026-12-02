@@ -1,5 +1,5 @@
 /**
- * E2E Encryption Manager for Secure Media Gallery
+ * E2E Encryption Manager for Enclave
  *
  * All encryption/decryption happens here in the browser.
  * The server receives only ciphertexts, public keys and a one-way auth key —
@@ -7,7 +7,7 @@
  *
  * Account keys (one password, two independent keys)
  * ─────────────────────────────────────────────────
- *   master   = Argon2id(NFC(password), "secure-media-gallery|v3|" + username, 64 MiB, 3 passes)
+ *   master   = Argon2id(NFC(password), "enclave|v3|" + username, 64 MiB, 3 passes)
  *              (hash-wasm, src/static/vendor/hash-wasm; memory-hard, so guessing on GPUs is costly)
  *   authKey  = HKDF-SHA256(master, info "auth")  → sent to the server at login (it stores a hash)
  *   wrapKey  = HKDF-SHA256(master, info "wrap")  → never leaves the browser; encrypts the private key
@@ -44,8 +44,8 @@
 })();
 
 const E2E_ARGON2 = { memorySize: 64 * 1024, iterations: 3, parallelism: 1 }; // KiB; = security.py
-const E2E_KDF_SALT_PREFIX = 'secure-media-gallery|v3|';
-const E2E_HKDF_SALT = 'secure-media-gallery|hkdf|v2';
+const E2E_KDF_SALT_PREFIX = 'enclave|v3|';
+const E2E_HKDF_SALT = 'enclave|hkdf|v2';
 const E2E_MIN_PASSWORD_LENGTH = 8;
 const E2E_SESSION_WRAP_KEY = 'e2e_wrap_key';
 
@@ -312,7 +312,7 @@ class E2EEncryptionManager {
       nonceB64: meta.nonce_b64,
       chunkSize: meta.chunk_size,
       cipherSize: meta.file_size,
-      plainSize: SMGChunked.layout(meta.file_size, meta.chunk_size).plainSize,
+      plainSize: EnclaveChunked.layout(meta.file_size, meta.chunk_size).plainSize,
       fileType: meta.file_type,
       filename: filename || `file-${mediaId}`,
       mime: this._guessMime(filename),
@@ -325,7 +325,7 @@ class E2EEncryptionManager {
       nonce: new Uint8Array(this._b642buf(info.nonceB64)),
       chunkSize: info.chunkSize,
       cipherSize: info.cipherSize,
-      fetchCipher: SMGChunked.mediaFetcher(info.mediaId),
+      fetchCipher: EnclaveChunked.mediaFetcher(info.mediaId),
     };
   }
 
@@ -336,7 +336,7 @@ class E2EEncryptionManager {
    */
   async fetchAndDecrypt(mediaId, privateKey) {
     const info = await this.mediaFileInfo(mediaId, privateKey);
-    const blob = await SMGChunked.decryptToBlob(await this._decryptInfo(info), info.mime);
+    const blob = await EnclaveChunked.decryptToBlob(await this._decryptInfo(info), info.mime);
     return { url: URL.createObjectURL(blob), filename: info.filename };
   }
 
@@ -404,7 +404,7 @@ const e2eStream = (() => {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (event) => {
       const data = event.data || {};
-      if (data.type === 'smg-need-stream' && event.ports[0]) {
+      if (data.type === 'enclave-need-stream' && event.ports[0]) {
         event.ports[0].postMessage(registered.get(data.token) || null);
       }
     });
@@ -437,7 +437,7 @@ const e2eStream = (() => {
       const channel = new MessageChannel();
       const timer = setTimeout(() => resolve(false), 3000);
       channel.port1.onmessage = (event) => { clearTimeout(timer); resolve(event.data === 'ok'); };
-      worker.postMessage({ type: 'smg-register-stream', token, info: payload }, [channel.port2]);
+      worker.postMessage({ type: 'enclave-register-stream', token, info: payload }, [channel.port2]);
     });
     if (!ok) { registered.delete(token); return null; }
     return `/__stream/${token}/${encodeURIComponent(info.filename)}${download ? '?download=1' : ''}`;
@@ -447,7 +447,7 @@ const e2eStream = (() => {
     const match = /^\/__stream\/([A-Za-z0-9-]+)\//.exec(streamUrl || '');
     if (!match) return;
     registered.delete(match[1]);
-    navigator.serviceWorker?.controller?.postMessage({ type: 'smg-release-stream', token: match[1] });
+    navigator.serviceWorker?.controller?.postMessage({ type: 'enclave-release-stream', token: match[1] });
   }
 
   return { url, release, isStreamUrl: (u) => /^\/__stream\//.test(u || '') };
@@ -481,7 +481,7 @@ async function e2eDownloadMedia(mediaId, privateKey) {
     if (!viaBlob && info.plainSize > E2E_IN_MEMORY_LIMIT) {
       throw new Error('This file is too large to decrypt without the service worker. Reload the page and try again.');
     }
-    const blob = await SMGChunked.decryptToBlob(await e2e._decryptInfo(info), info.mime);
+    const blob = await EnclaveChunked.decryptToBlob(await e2e._decryptInfo(info), info.mime);
     href = objectUrl = URL.createObjectURL(blob);
   }
   const link = document.createElement('a');
@@ -505,7 +505,7 @@ class E2EUploader {
   constructor(albumId, recipients) {
     this.albumId = albumId;
     this.recipients = recipients; // [{ id, publicKey: CryptoKey }]
-    this.chunkSize = SMGChunked.DEFAULT_CHUNK_SIZE;
+    this.chunkSize = EnclaveChunked.DEFAULT_CHUNK_SIZE;
   }
 
   /** My unfinished uploads in this album, plus storage numbers. */
@@ -541,13 +541,13 @@ class E2EUploader {
   static async findResumable(file, pendingList) {
     const fp = await E2EUploader.fingerprint(file);
     return pendingList.find((p) => p.rawKeyB64 && p.filename === file.name && p.fingerprint === fp
-      && p.total_size === SMGChunked.encryptedSize(file.size, p.chunk_size)) || null;
+      && p.total_size === EnclaveChunked.encryptedSize(file.size, p.chunk_size)) || null;
   }
 
   async _start(file, fileType, thumbnailDataUrl) {
     const fileKey = await e2e.generateFileKey();
     const rawKeyB64 = await e2e.exportRawKey(fileKey);
-    const nonce = crypto.getRandomValues(new Uint8Array(SMGChunked.NONCE_BYTES));
+    const nonce = crypto.getRandomValues(new Uint8Array(EnclaveChunked.NONCE_BYTES));
     const keys = {};
     for (const recipient of this.recipients) {
       keys[recipient.id] = await e2e.encryptKeyForRecipient(rawKeyB64, recipient.publicKey);
@@ -559,7 +559,7 @@ class E2EUploader {
       video_thumbnail: thumbnailDataUrl ? await e2e.encryptStringWithRawKey(thumbnailDataUrl, rawKeyB64) : null,
       nonce_b64: e2e._buf2b64(nonce),
       chunk_size: this.chunkSize,
-      total_size: SMGChunked.encryptedSize(file.size, this.chunkSize),
+      total_size: EnclaveChunked.encryptedSize(file.size, this.chunkSize),
       keys,
     };
     const { res, data } = await e2ePostJson(`/api/album/${this.albumId}/uploads`, body);
@@ -602,13 +602,13 @@ class E2EUploader {
   async upload(file, { fileType, thumbnailDataUrl = '', resume = null, signal = null, onProgress = () => {} }) {
     const upload = resume || await this._start(file, fileType, thumbnailDataUrl);
     const chunkSize = upload.chunk_size;
-    const { stride, count } = SMGChunked.layout(upload.total_size, chunkSize);
+    const { stride, count } = EnclaveChunked.layout(upload.total_size, chunkSize);
     const key = await crypto.subtle.importKey('raw', e2e._b642buf(upload.rawKeyB64), e2e.aesAlgo, false, ['encrypt']);
     const nonce = new Uint8Array(e2e._b642buf(upload.nonce_b64));
 
     const encrypt = async (index) => {
       const plain = await file.slice(index * chunkSize, Math.min(file.size, (index + 1) * chunkSize)).arrayBuffer();
-      return SMGChunked.encryptChunk(key, nonce, index, index === count - 1, plain);
+      return EnclaveChunked.encryptChunk(key, nonce, index, index === count - 1, plain);
     };
 
     let received = upload.received || 0;
@@ -673,7 +673,7 @@ async function e2ePostJson(url, body) {
  * this device, just like a saved password. Remove it from the Keys page.
  */
 const DEVICE_UNLOCK_STORAGE = 'e2e_device_unlock_v1';
-const DEVICE_UNLOCK_HKDF_INFO = 'secure-media-gallery|device-unlock|v1';
+const DEVICE_UNLOCK_HKDF_INFO = 'enclave|device-unlock|v1';
 
 class DeviceUnlock {
   _load() {
@@ -766,7 +766,7 @@ class DeviceUnlock {
     const salt = crypto.getRandomValues(new Uint8Array(32));
     const credential = await navigator.credentials.create({
       publicKey: {
-        rp: { name: 'Secure Media Gallery' },
+        rp: { name: 'Enclave' },
         user: { id: crypto.getRandomValues(new Uint8Array(16)), name, displayName: name },
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],

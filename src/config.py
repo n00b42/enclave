@@ -1,4 +1,4 @@
-# Config for Secure Media Gallery
+# Config for Enclave
 import os
 import warnings
 from datetime import timedelta

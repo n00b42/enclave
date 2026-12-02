@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{% block title %}Secure Media Gallery{% endblock %}</title>
+    <title>{% block title %}Enclave{% endblock %}</title>
     <script nonce="{{ csp_nonce }}">
     // Apply the colour theme before the first paint (no light flash in dark mode).
     // Choice: localStorage "theme" = auto (follow the system) | light | dark.
@@ -27,7 +27,7 @@
     <link rel="manifest" href="{{ url_for('gallery.web_manifest') }}">
     <link rel="icon" type="image/svg+xml" href="{{ asset_url('favicon-lock.svg') }}">
     <link rel="apple-touch-icon" href="{{ asset_url('icons/apple-touch-icon.png') }}">
-    <meta name="apple-mobile-web-app-title" content="Gallery">
+    <meta name="apple-mobile-web-app-title" content="Enclave">
     <meta name="mobile-web-app-capable" content="yes">
     <link rel="stylesheet" href="{{ asset_url('css/fonts.css') }}">
     <link rel="stylesheet" href="{{ asset_url('css/app.css') }}">
@@ -39,7 +39,7 @@
 >
 <div class="container">
     <header>
-        <h1>🔒 <span class="header-title-long">Secure Media </span>Gallery</h1>
+        <h1>🔒 Enclave</h1>
         {% if current_user.is_authenticated %}
         <span id="e2e-status" class="loading is-hidden" role="status">⏳ Setting up E2E…</span>
         {% endif %}

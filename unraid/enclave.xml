@@ -1,19 +1,19 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>secure-media-gallery</Name>
-  <Repository>ghcr.io/n00b42/secure-media-gallery:latest</Repository>
-  <Registry>https://github.com/n00b42/secure-media-gallery/pkgs/container/secure-media-gallery</Registry>
+  <Name>enclave</Name>
+  <Repository>ghcr.io/n00b42/enclave:latest</Repository>
+  <Registry>https://github.com/n00b42/enclave/pkgs/container/enclave</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/n00b42/secure-media-gallery/issues</Support>
-  <Project>https://github.com/n00b42/secure-media-gallery</Project>
+  <Support>https://github.com/n00b42/enclave/issues</Support>
+  <Project>https://github.com/n00b42/enclave</Project>
   <Overview>End-to-end encrypted photo and video albums. Files, file names and thumbnails are encrypted in the browser; the server only stores ciphertext. Share albums with other users, stream large videos, install it as an app on phones.[br][br]The container serves plain HTTP on port 5000. Browsers only allow the encryption API on HTTPS, so put any HTTPS reverse proxy in front (Nginx Proxy Manager, SWAG, Traefik, Caddy, Cloudflare Tunnel, …) and set "Trusted proxies" accordingly; see the project README, section "Behind an HTTPS reverse proxy". On first start the container log shows an invite key for the first account. More invite keys: open the container console and run "manage create-invite".</Overview>
   <Category>MediaApp:Photos Security:</Category>
   <WebUI/>
-  <TemplateURL>https://raw.githubusercontent.com/n00b42/secure-media-gallery/main/unraid/secure-media-gallery.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/n00b42/secure-media-gallery/main/src/static/icons/icon-512.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/n00b42/enclave/main/unraid/enclave.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/n00b42/enclave/main/src/static/icons/icon-512.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
@@ -23,7 +23,7 @@
   <Requires>An HTTPS reverse proxy of your choice in front of the HTTP port. Only the proxy should be able to reach that port, otherwise the login rate limiting can be evaded (see README).</Requires>
 
   <!-- ── Required ──────────────────────────────────────────────────────── -->
-  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/secure-media-gallery" Mode="rw" Description="Database, encrypted uploads and the generated secret key. Back up this whole folder; neither half is usable without the other." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/secure-media-gallery</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/enclave" Mode="rw" Description="Database, encrypted uploads and the generated secret key. Back up this whole folder; neither half is usable without the other." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/enclave</Config>
   <Config Name="HTTP port" Target="5000" Default="5000" Mode="tcp" Description="Plain HTTP. Point your HTTPS reverse proxy here; it should be the only thing that can reach this port." Type="Port" Display="always" Required="true" Mask="false">5000</Config>
   <Config Name="Trusted proxies" Target="TRUSTED_PROXY_COUNT" Default="1" Mode="" Description="How many reverse proxies are between the browser and this container (one HTTPS proxy: 1; Cloudflare proxy + your proxy: 2; none: 0). The proxies must send X-Forwarded-For and X-Forwarded-Proto. Needed for the per-IP login rate limiting and HTTPS detection; the container log warns if it doesn't match." Type="Variable" Display="always" Required="true" Mask="false">1</Config>
 

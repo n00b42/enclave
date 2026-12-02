@@ -1,4 +1,4 @@
-# 🔐 Secure Media Gallery
+# 🔐 Enclave
 
 A privacy-focused web application for storing and sharing pictures and videos. Media is encrypted
 in the browser before upload; the server only ever stores ciphertext and can't see your files,
@@ -23,8 +23,8 @@ their names or your password.
 Requirements: Python 3.12+ and [Poetry](https://python-poetry.org/) 2.x.
 
 ```bash
-git clone https://github.com/n00b42/secure-media-gallery.git
-cd secure-media-gallery
+git clone https://github.com/n00b42/enclave.git
+cd enclave
 ./deploy.sh        # installs dependencies, creates .env with a generated SECRET_KEY, initializes the database
 ```
 
@@ -117,7 +117,7 @@ The *Account* page shows the fingerprints of your key and of everyone you share 
 
 ### Docker
 
-The image is published to `ghcr.io/n00b42/secure-media-gallery` (see *Publishing the image*).
+The image is published to `ghcr.io/n00b42/enclave` (see *Publishing the image*).
 
 ```bash
 cp .env.example .env     # optional: TRUSTED_PROXY_COUNT=1 behind a proxy, limits, …
@@ -127,23 +127,23 @@ docker compose exec web manage create-invite
 ```
 
 - The container listens on `127.0.0.1:5000` only, so it's meant to sit behind an HTTPS reverse proxy
-- All data lives in `/data` (the `gallery-data` volume): database, encrypted uploads and, if `SECRET_KEY` isn't set, a generated key (`/data/.secret_key`)
+- All data lives in `/data` (the `enclave-data` volume): database, encrypted uploads and, if `SECRET_KEY` isn't set, a generated key (`/data/.secret_key`)
 - The container starts as root only to give `/data` to `PUID:PGID` (default 1000:1000), then runs everything as that user. Use `manage <command>` for management commands; it runs as that user too
 - Server tuning without rebuilding: `GUNICORN_CMD_ARGS="--workers 4 --threads 8"`
 
 ### Unraid
 
-The template `unraid/secure-media-gallery.xml` shows all settings in Unraid's container form, marked required or optional:
+The template `unraid/enclave.xml` shows all settings in Unraid's container form, marked required or optional:
 
 | Shown | Setting |
 |---|---|
-| required | Data folder (`/mnt/user/appdata/secure-media-gallery`), HTTP port (`5000`), trusted proxies (`1`) |
+| required | Data folder (`/mnt/user/appdata/enclave`), HTTP port (`5000`), trusted proxies (`1`) |
 | optional | Secret key (generated if empty), max file size, storage quota |
 | advanced | PUID/PGID (99/100), free-space reserve, upload expiry, album previews, server tuning, secure cookies |
 
 Install:
-1. Copy the template to the flash drive: `/boot/config/plugins/dockerMan/templates-user/my-secure-media-gallery.xml` (e.g. `wget -O … https://raw.githubusercontent.com/n00b42/secure-media-gallery/main/unraid/secure-media-gallery.xml` in the Unraid terminal)
-2. *Docker → Add Container → Template:* pick *secure-media-gallery*, adjust the port if 5000 is taken, apply
+1. Copy the template to the flash drive: `/boot/config/plugins/dockerMan/templates-user/my-enclave.xml` (e.g. `wget -O … https://raw.githubusercontent.com/n00b42/enclave/main/unraid/enclave.xml` in the Unraid terminal)
+2. *Docker → Add Container → Template:* pick *enclave*, adjust the port if 5000 is taken, apply
 3. Point your HTTPS reverse proxy at `http://<unraid-ip>:<port>` and check the requirements in the next section
 4. Open the container log: it shows the invite key for the first account. More invite keys: container console → `manage create-invite`
 
@@ -190,7 +190,7 @@ server {
 ### Publishing the image
 
 `.github/workflows/docker-publish.yml` runs the tests and builds the image for amd64 and arm64:
-- every push to `main` → `ghcr.io/n00b42/secure-media-gallery:edge`
+- every push to `main` → `ghcr.io/n00b42/enclave:edge`
 - a tag like `v1.2.0` → `:1.2.0`, `:1.2`, `:1` and `:latest` (`git tag v1.2.0 && git push --tags`)
 
 It uses the built-in `GITHUB_TOKEN`; nothing to configure. After the first run, check the package under GitHub → *Packages* and make it public if Unraid should pull it without logging in. Public images and builds of public repositories are free on GitHub.

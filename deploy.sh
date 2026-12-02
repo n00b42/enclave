@@ -1,10 +1,10 @@
 #!/bin/bash
-# Deployment script for Secure Media Gallery with Poetry
+# Deployment script for Enclave with Poetry
 
 set -e
 cd "$(dirname "$0")"   # work from the project root, wherever the script is called from
 
-echo "🚀 Secure Media Gallery Deployment with Poetry"
+echo "🚀 Enclave Deployment with Poetry"
 echo "=============================================="
 
 # Check if Poetry is installed

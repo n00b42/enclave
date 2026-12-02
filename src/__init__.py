@@ -1,1 +1,1 @@
-"""Secure Media Gallery application package."""
+"""Enclave application package."""

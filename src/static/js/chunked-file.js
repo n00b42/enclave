@@ -13,7 +13,7 @@
  * decryption failing. Because chunks are independent, any byte range can be
  * decrypted on its own: this is what makes streaming and seeking possible.
  */
-const SMGChunked = (() => {
+const EnclaveChunked = (() => {
   const TAG = 16;
   const NONCE_BYTES = 8;
   const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
