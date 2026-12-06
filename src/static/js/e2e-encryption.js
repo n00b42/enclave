@@ -450,7 +450,12 @@ const e2eStream = (() => {
     navigator.serviceWorker?.controller?.postMessage({ type: 'enclave-release-stream', token: match[1] });
   }
 
-  return { url, release, isStreamUrl: (u) => /^\/__stream\//.test(u || '') };
+  /** Drop every key this page handed to the worker (used when the app locks). */
+  function releaseAll() {
+    for (const token of [...registered.keys()]) release(`/__stream/${token}/`);
+  }
+
+  return { url, release, releaseAll, isStreamUrl: (u) => /^\/__stream\//.test(u || '') };
 })();
 
 /** In-memory fallback limit when streaming is unavailable (protects the tab). */
@@ -473,6 +478,16 @@ function e2eDownloadsBypassServiceWorker() {
 
 /** Decrypt and save a media file under its original name. */
 async function e2eDownloadMedia(mediaId, privateKey) {
+  // Decrypting can take a while: don't let the auto-lock reload the page meanwhile.
+  const releaseHold = window.enclaveLock?.hold() || (() => {});
+  try {
+    await e2eDownloadMediaInner(mediaId, privateKey);
+  } finally {
+    releaseHold();
+  }
+}
+
+async function e2eDownloadMediaInner(mediaId, privateKey) {
   const info = await e2e.mediaFileInfo(mediaId, privateKey);
   const viaBlob = e2eDownloadsBypassServiceWorker();
   let href = viaBlob ? null : await e2eStream.url(info, { download: true });
@@ -487,6 +502,7 @@ async function e2eDownloadMedia(mediaId, privateKey) {
   const link = document.createElement('a');
   link.href = href;
   link.download = info.filename;
+  window.enclaveLock?.expectExternal(); // the system may show a save dialog / download sheet
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -741,6 +757,7 @@ class DeviceUnlock {
   }
 
   async _prf(credentialId, salt) {
+    window.enclaveLock?.expectExternal(); // the system's fingerprint sheet may hide the page
     const assertion = await navigator.credentials.get({
       publicKey: {
         // No server round trip: the assertion is not used for authentication,
@@ -764,6 +781,7 @@ class DeviceUnlock {
   async enroll(username, authKeyHex, wrapKeyB64) {
     const name = e2e.normalizeUsername(username);
     const salt = crypto.getRandomValues(new Uint8Array(32));
+    window.enclaveLock?.expectExternal(); // the system's passkey sheet may hide the page
     const credential = await navigator.credentials.create({
       publicKey: {
         rp: { name: 'Enclave' },

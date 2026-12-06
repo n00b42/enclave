@@ -22,6 +22,24 @@
       media.addEventListener('change', apply);
       window.__applyTheme = apply;
     })();
+    {% if current_user.is_authenticated %}
+    // Auto-lock, before the first paint (see the lock controller at the end of
+    // <body>): if this tab was locked, or was in the background longer than the
+    // auto-lock delay (e.g. Android discarded and now reloads it), forget the
+    // session wrap key and keep the page hidden until the user unlocks again.
+    (() => {
+      const setting = localStorage.getItem('auto_lock') || '60';
+      const hiddenAt = Number(sessionStorage.getItem('e2e_hidden_at')) || 0;
+      sessionStorage.removeItem('e2e_hidden_at');
+      if (hiddenAt && setting !== 'off' && Date.now() - hiddenAt >= Number(setting) * 1000) {
+        sessionStorage.setItem('e2e_locked', '1');
+      }
+      if (sessionStorage.getItem('e2e_locked')) {
+        sessionStorage.removeItem('e2e_wrap_key');
+        document.documentElement.classList.add('app-locked');
+      }
+    })();
+    {% endif %}
     </script>
     <meta name="theme-color" content="#0f766e">
     <link rel="manifest" href="{{ url_for('gallery.web_manifest') }}">
@@ -50,6 +68,7 @@
                 <span>Welcome, {{ current_user.username }}!</span>
                 <a href="{{ url_for('gallery.dashboard') }}">Dashboard</a>
                 <a href="{{ url_for('gallery.account') }}">Account</a>
+                <button type="button" id="lock-now" class="nav-button" title="Lock now">🔒 Lock</button>
                 <form id="logout-form" method="POST" action="{{ url_for('auth.logout') }}" class="nav-form">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="nav-button">Logout</button>
@@ -88,6 +107,7 @@
         <div class="modal-actions">
             <button id="key-modal-submit" class="btn">Unlock</button>
           <button id="key-modal-regen" class="btn btn-secondary">Reset Keys</button>
+          <button type="button" id="key-modal-logout" class="btn btn-secondary">Log out</button>
         </div>
     </div>
 </div>
@@ -158,6 +178,192 @@ document.addEventListener('submit', (event) => {
 {% if current_user.is_authenticated %}
 <script nonce="{{ csp_nonce }}">
 // ─────────────────────────────────────────────────────────────────────────────
+// Auto-lock.
+//
+// While the page is hidden (other app, other tab, screen off) its content is
+// covered by html.app-locked, so the Android app switcher thumbnail shows no
+// photos. (Best effort: the OS may take the thumbnail before the page repaints.
+// Web apps cannot block screenshots; only a native wrapper with FLAG_SECURE can.)
+//
+// Hidden for longer than the auto-lock delay (Account page, per device;
+// default 60 s) → lockNow(): forget the session wrap key, release the service
+// worker's stream keys and reload the page, which drops everything decrypted
+// from memory. The reloaded page asks for the fingerprint or password.
+//
+// Exceptions, so the app doesn't lock itself in the middle of something:
+//   • enclaveLock.hold() while an upload or download runs. Coming back after
+//     the delay then shows the unlock dialog over the page ("soft lock")
+//     without reloading, so the transfer continues.
+//   • enclaveLock.expectExternal() just before opening a system UI that hides
+//     the page (file picker, camera, fingerprint sheet, download dialog).
+//     Coming back within EXTERNAL_MAX_MS doesn't lock; later → soft lock.
+//   • Hiding because the page is navigating away (to another Enclave page).
+// ─────────────────────────────────────────────────────────────────────────────
+(() => {
+  const root = document.documentElement;
+  const EXTERNAL_MAX_MS = 5 * 60 * 1000;
+  const EXTERNAL_WINDOW_MS = 3000;   // the system UI must appear within this time
+
+  let hardLocked = root.classList.contains('app-locked');   // set before paint in <head>
+  let softLocked = false;
+  let hiddenAt = 0;
+  let hiddenForLeave = false;
+  let external = false;
+  let expectUntil = 0;
+  let holds = 0;
+  let timer = null;
+  let leaving = false;
+  let leavingTimer = null;
+
+  const graceMs = () => {
+    const setting = localStorage.getItem('auto_lock') || '60';
+    return setting === 'off' ? null : Number(setting) * 1000;
+  };
+  const shield = (on) => root.classList.toggle('app-locked', on);
+  const pauseMedia = () => { for (const media of document.querySelectorAll('video, audio')) media.pause(); };
+
+  function lockNow() {
+    if (hardLocked) return;
+    hardLocked = true;
+    clearTimeout(timer);
+    shield(true);
+    pauseMedia();
+    e2e.clearSessionSecrets();
+    sessionStorage.setItem('e2e_locked', '1');
+    sessionStorage.removeItem('e2e_hidden_at');
+    e2eStream.releaseAll();
+    window.__e2ePrivateKey = null;
+    // A fresh page load is the only reliable way to drop everything decrypted
+    // (images, object URLs, keys held by page scripts) from memory.
+    // (A GET of the same page: reload() could re-send a form POST.)
+    location.replace(location.pathname + location.search);
+  }
+
+  async function softLock() {
+    if (softLocked || hardLocked) return;
+    if (typeof enclaveLock.verify !== 'function') { lockNow(); return; }
+    softLocked = true;
+    shield(true);
+    pauseMedia();
+    try {
+      await enclaveLock.verify();
+      shield(false);
+    } finally {
+      softLocked = false;
+    }
+  }
+
+  function armTimer() {
+    clearTimeout(timer);
+    const grace = graceMs();
+    if (grace === null || !document.hidden || !hiddenAt || holds || external || hardLocked || softLocked) return;
+    // When the page is navigating away it is about to be unloaded (or frozen in
+    // the back/forward cache): give it a moment instead of locking at once.
+    const wait = Math.max(hiddenAt + grace - Date.now(), hiddenForLeave ? 1000 : 0);
+    const fire = () => { if (document.hidden && !holds && !external) lockNow(); };
+    if (wait <= 0) fire(); else timer = setTimeout(fire, wait);
+  }
+
+  function onHidden() {
+    shield(true);
+    if (hardLocked || softLocked || hiddenAt) return;
+    hiddenAt = Date.now();
+    hiddenForLeave = leaving;
+    external = !leaving && Date.now() < expectUntil;
+    expectUntil = 0;
+    // Remembered across a reload, in case Android discards the tab in the background.
+    if (!leaving && graceMs() !== null) sessionStorage.setItem('e2e_hidden_at', String(hiddenAt));
+    armTimer();
+  }
+
+  function onVisible() {
+    clearTimeout(timer);
+    sessionStorage.removeItem('e2e_hidden_at');
+    if (hardLocked || softLocked) return;
+    const away = hiddenAt ? Date.now() - hiddenAt : -1;
+    const wasExternal = external;
+    const wasLeaving = hiddenForLeave;
+    hiddenAt = 0;
+    external = false;
+    hiddenForLeave = false;
+    const grace = graceMs();
+    if (!wasLeaving && grace !== null && away >= 0
+        && away >= (wasExternal ? Math.max(grace, EXTERNAL_MAX_MS) : grace)) {
+      if (holds || wasExternal) {
+        // Keep the page (a transfer or a file selection is in progress), but
+        // ask to unlock before showing it again.
+        if (window.__e2eReady) { softLock(); return; }
+      } else {
+        lockNow();
+        return;
+      }
+    }
+    shield(false);
+  }
+
+  function markLeaving() {
+    leaving = true;
+    clearTimeout(leavingTimer);
+    // If the navigation didn't happen after all (cancelled, download link), forget it.
+    leavingTimer = setTimeout(() => { leaving = false; }, 3000);
+  }
+
+  document.addEventListener('visibilitychange', () => (document.hidden ? onHidden() : onVisible()));
+  addEventListener('pagehide', () => { leaving = true; clearTimeout(leavingTimer); });
+  addEventListener('beforeunload', markLeaving);
+  addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    // Restored from the back/forward cache: the earlier hide was a navigation.
+    leaving = false;
+    clearTimeout(timer);
+    hiddenAt = 0;
+    hiddenForLeave = false;
+    external = false;
+    if (!hardLocked && !softLocked && !document.hidden) shield(false);
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target.closest?.('input[type="file"]')) { enclaveLock.expectExternal(); return; }
+    const link = event.target.closest?.('a[href]');
+    if (link && !link.target && !link.hasAttribute('download')
+        && new URL(link.href, location.href).origin === location.origin) markLeaving();
+  }, true);
+  document.addEventListener('submit', markLeaving, true);
+
+  document.getElementById('lock-now')?.addEventListener('click', lockNow);
+  document.getElementById('key-modal-logout').addEventListener('click', () => {
+    document.getElementById('logout-form').submit();
+  });
+
+  window.enclaveLock = {
+    lockNow,
+    /** Call while a transfer runs; returns a function that ends the hold. */
+    hold() {
+      holds += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holds -= 1;
+        if (!holds) armTimer();   // finished in the background: lock if it's time
+      };
+    },
+    /** Call right before opening a system UI that hides the page. */
+    expectExternal() { expectUntil = Date.now() + EXTERNAL_WINDOW_MS; },
+    /** Called by the key bootstrap once the user has unlocked. */
+    unlocked() {
+      hardLocked = false;
+      sessionStorage.removeItem('e2e_locked');
+      if (!document.hidden) shield(false);
+    },
+    get locked() { return hardLocked || softLocked; },
+    verify: null,   // set by the key bootstrap: shows the unlock dialog, resolves when verified
+  };
+
+  if (document.hidden) onHidden();
+})();
+</script>
+<script nonce="{{ csp_nonce }}">
+// ─────────────────────────────────────────────────────────────────────────────
 // Global E2E key bootstrap — runs on every authenticated page load.
 //
 // The server holds the user's private key ONLY as ciphertext, wrapped with a
@@ -203,10 +409,28 @@ document.addEventListener('submit', (event) => {
   }, 1000);
 
   function finish(privateKey) {
+    if (!privateKey && enclaveLock.locked) { lockedFailure(statusEl.title || statusEl.textContent); return; }
     window.__e2ePrivateKey = privateKey;
     window.__e2eReady = true;
-    if (privateKey) setStatus('ready is-hidden', '🔐 Ready');
+    if (privateKey) {
+      setStatus('ready is-hidden', '🔐 Ready');
+      enclaveLock.unlocked();
+    }
     window.dispatchEvent(new Event('e2e-ready'));
+  }
+
+  // While the app is locked the page (and the status pill) is hidden: report
+  // problems in the dialog instead, with "Retry" and "Log out".
+  function lockedFailure(message) {
+    modalTitle.textContent = '⚠️ Could not unlock';
+    modalDesc.textContent = message || 'Something went wrong.';
+    modalErr.style.display = 'none';
+    modalPw.classList.add('is-hidden');
+    modalDevice.classList.add('is-hidden');
+    modalRegen.style.display = 'none';
+    modalSubmit.textContent = 'Retry';
+    modalSubmit.onclick = () => location.reload();
+    modalOverlay.classList.add('active');
   }
 
   // ── Password modal. Resolves with the password, null if "Reset Keys", or
@@ -300,7 +524,8 @@ document.addEventListener('submit', (event) => {
     }
 
     let error = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // While locked there is nothing else to show, so keep asking (or "Log out").
+    for (let attempt = 0; attempt < 3 || enclaveLock.locked; attempt++) {
       const offerDevice = deviceUnlock.isEnrolled(USER_USERNAME);
       const answer = await promptForPassword(
         '🔑 Unlock your encryption',
@@ -330,6 +555,36 @@ document.addEventListener('submit', (event) => {
     }
     throw new Error('Too many failed attempts');
   }
+
+  // Soft lock (see the auto-lock controller): confirm it's still the user
+  // without touching the unlocked key or reloading the page.
+  enclaveLock.verify = async () => {
+    let error = '';
+    for (;;) {
+      const offerDevice = deviceUnlock.isEnrolled(USER_USERNAME);
+      const answer = await promptForPassword(
+        '🔒 Enclave is locked',
+        offerDevice
+          ? 'Use your fingerprint, or enter your password, to continue.'
+          : 'Enter your password to continue.',
+        { error, offerDevice },
+      );
+      const viaDevice = typeof answer === 'object' && answer !== null;
+      try {
+        const { wrapKeyB64 } = viaDevice ? answer : await e2e.deriveAccountKeys(USER_USERNAME, answer);
+        const sessionKey = e2e.loadSessionWrapKey();
+        const ok = sessionKey
+          ? wrapKeyB64 === sessionKey
+          : await e2e.unwrapPrivateKey(await e2e.loadWrappedPrivateKeyFromServer(), wrapKeyB64).then(() => true, () => false);
+        if (ok) return;
+        error = viaDevice
+          ? 'Fingerprint unlock is out of date. Enter your password.'
+          : 'Wrong password. Try again.';
+      } catch (err) {
+        error = `Could not check: ${err.message}`;
+      }
+    }
+  };
 
   try {
     const contextError = e2eSecureContextError();
@@ -366,13 +621,18 @@ document.addEventListener('submit', (event) => {
 
   } catch (err) {
     console.error('E2E key setup failed:', err);
+    if (enclaveLock.locked) { lockedFailure(`Unlocking failed: ${err.message}`); return; }
     setStatus('error', '⚠️ E2E Error — click to retry');
     statusEl.onclick = () => location.reload();
   }
 })();
 </script>
 {% else %}
-<script nonce="{{ csp_nonce }}">e2e.clearSessionSecrets();</script>
+<script nonce="{{ csp_nonce }}">
+e2e.clearSessionSecrets();
+sessionStorage.removeItem('e2e_locked');
+sessionStorage.removeItem('e2e_hidden_at');
+</script>
 {% endif %}
 
 {% block extra_js %}{% endblock %}

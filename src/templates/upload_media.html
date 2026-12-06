@@ -476,6 +476,8 @@
         if (tooLarge) { alert(`"${tooLarge.name}" is larger than the limit of ${formatBytes(STORAGE.max_file_size)}.`); return; }
 
         uploading = true;
+        // Keep uploading while the app is in the background: no auto-lock reload.
+        const releaseLockHold = window.enclaveLock?.hold() || (() => {});
         abortController = new AbortController();
         uploadBtn.disabled = true;
         stopBtn.classList.remove('is-hidden');
@@ -535,6 +537,7 @@
         }
 
         uploading = false;
+        releaseLockHold();
         stopBtn.classList.add('is-hidden');
         renderFileList();
         await loadPending();

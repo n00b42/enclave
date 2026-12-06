@@ -84,6 +84,28 @@
             Remove from this device</button>
     </div>
 
+    <div class="keys-panel" id="autolock-panel">
+        <h3>🔒 Auto-lock on this device</h3>
+        <p>
+            When Enclave is in the background (another app or tab, screen off) for longer than this,
+            it locks: decrypted photos and keys are dropped from memory, and you need your fingerprint
+            or password to continue. Running uploads keep going. While in the background the content
+            is hidden, so the app switcher shows no photos (best effort: browsers don't let web apps
+            block screenshots).
+        </p>
+        <div class="form-group">
+            <label for="auto-lock">Lock after</label>
+            <select id="auto-lock">
+                <option value="0">Immediately</option>
+                <option value="30">30 seconds</option>
+                <option value="60">1 minute</option>
+                <option value="300">5 minutes</option>
+                <option value="900">15 minutes</option>
+                <option value="off">Never</option>
+            </select>
+        </div>
+    </div>
+
     <div class="keys-panel">
         <h3>Your key fingerprint</h3>
         {% if my_public_key %}
@@ -255,6 +277,14 @@
         await render();
     });
     await render();
+})();
+
+// ── Auto-lock delay (per device; read by the lock controller in base.html) ──
+(() => {
+    const select = document.getElementById('auto-lock');
+    select.value = localStorage.getItem('auto_lock') || '60';
+    if (!select.value) select.value = '60';
+    select.addEventListener('change', () => localStorage.setItem('auto_lock', select.value));
 })();
 
 (async () => {

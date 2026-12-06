@@ -291,6 +291,35 @@ header nav a:hover {
     display: none;
 }
 
+/* "Log out" in the unlock dialog: only offered while the app is locked. */
+#key-modal-logout {
+    display: none;
+}
+
+html.app-locked #key-modal-logout {
+    display: inline-block;
+}
+
+/*
+ * Auto-lock (see base.html): while the app is locked, or hidden in the
+ * background (app switcher thumbnail), everything except the unlock dialog is
+ * invisible. visibility (not display) keeps the layout and scroll position.
+ */
+html.app-locked body > :not(#key-modal-overlay),
+html.app-locked body > :not(#key-modal-overlay) * {
+    visibility: hidden !important;
+}
+
+html.app-locked body::after {
+    content: '🔒';
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 64px;
+    pointer-events: none;
+}
+
 main {
     padding: clamp(18px, 3vw, 34px);
     animation: main-fade 0.45s ease;
