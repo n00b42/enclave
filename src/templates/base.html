@@ -309,6 +309,20 @@ document.addEventListener('submit', (event) => {
   }
 
   document.addEventListener('visibilitychange', () => (document.hidden ? onHidden() : onVisible()));
+
+  // Phones: by the time 'visibilitychange' fires, the page no longer paints, so
+  // the shield never reaches the screen. Android then shows the last frame in the
+  // app switcher and again for a moment when coming back. The window usually
+  // loses focus a little earlier, while the page still paints: shield then too.
+  // (Not on desktop, where clicking into another window would hide the page.)
+  if (matchMedia('(pointer: coarse)').matches) {
+    addEventListener('blur', (event) => {
+      if (event.target === window && !leaving) shield(true);
+    });
+    addEventListener('focus', (event) => {
+      if (event.target === window && !document.hidden && !hardLocked && !softLocked && !hiddenAt) shield(false);
+    });
+  }
   addEventListener('pagehide', () => { leaving = true; clearTimeout(leavingTimer); });
   addEventListener('beforeunload', markLeaving);
   addEventListener('pageshow', (event) => {
