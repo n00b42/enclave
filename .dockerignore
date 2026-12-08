@@ -13,7 +13,9 @@ data
 run
 htmlcov
 dist
-buildtests
+build
+tests
+android
 .github
 unraid
 *.md
