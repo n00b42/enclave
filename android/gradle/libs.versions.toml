@@ -1,0 +1,13 @@
+[versions]
+agp = "9.5.2"
+kotlin = "2.4.21"
+activity = "1.13.0"
+webkit = "1.14.0"
+
+[libraries]
+androidx-activity = { module = "androidx.activity:activity", version.ref = "activity" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

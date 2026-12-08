@@ -43,6 +43,42 @@
   };
 })();
 
+/**
+ * Running inside the Android app (android/)? The app injects `window.EnclaveApp`
+ * only into pages of the server it is set up for. Requests are JSON messages
+ * {id, method, params}; see android/app/src/main/java/app/enclave/android/Bridge.kt.
+ * null in a normal browser.
+ */
+const enclaveApp = (() => {
+  if (typeof window === 'undefined' || !window.EnclaveApp) return null;
+  const port = window.EnclaveApp;
+  const pending = new Map();
+  let lastId = 0;
+  port.addEventListener('message', (event) => {
+    let reply;
+    try { reply = JSON.parse(event.data); } catch { return; }
+    const request = pending.get(reply.id);
+    if (!request) return;
+    pending.delete(reply.id);
+    if (reply.error) {
+      const error = new Error(reply.error);
+      error.name = reply.errorName || 'Error';
+      request.reject(error);
+    } else {
+      request.resolve(reply.result);
+    }
+  });
+  return {
+    call(method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const id = ++lastId;
+        pending.set(id, { resolve, reject });
+        port.postMessage(JSON.stringify({ id, method, params }));
+      });
+    },
+  };
+})();
+
 const E2E_ARGON2 = { memorySize: 64 * 1024, iterations: 3, parallelism: 1 }; // KiB; = security.py
 const E2E_KDF_SALT_PREFIX = 'enclave|v3|';
 const E2E_HKDF_SALT = 'enclave|hkdf|v2';
@@ -489,6 +525,10 @@ async function e2eDownloadMedia(mediaId, privateKey) {
 
 async function e2eDownloadMediaInner(mediaId, privateKey) {
   const info = await e2e.mediaFileInfo(mediaId, privateKey);
+  if (enclaveApp) {
+    await e2eDownloadToApp(info);
+    return;
+  }
   const viaBlob = e2eDownloadsBypassServiceWorker();
   let href = viaBlob ? null : await e2eStream.url(info, { download: true });
   let objectUrl = null;
@@ -511,6 +551,28 @@ async function e2eDownloadMediaInner(mediaId, privateKey) {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     else e2eStream.release(href);
   }, 60000);
+}
+
+/**
+ * Android app: a WebView can't save blob: URLs, so decrypt chunk by chunk and
+ * stream the plaintext to the app, which writes it to the Downloads folder.
+ */
+async function e2eDownloadToApp(info) {
+  const { id } = await enclaveApp.call('download.begin', { filename: info.filename, mime: info.mime });
+  try {
+    if (info.plainSize > 0) {
+      const reader = EnclaveChunked.decryptRange(await e2e._decryptInfo(info), 0, info.plainSize - 1).getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await enclaveApp.call('download.write', { id, data: e2e._buf2b64(value) });
+      }
+    }
+    await enclaveApp.call('download.finish', { id });
+  } catch (err) {
+    enclaveApp.call('download.abort', { id }).catch(() => {});
+    throw err;
+  }
 }
 
 /**
@@ -857,4 +919,69 @@ class DeviceUnlock {
   }
 }
 
-const deviceUnlock = new DeviceUnlock();
+/**
+ * Fingerprint unlock in the Android app. Same interface and the same idea as
+ * DeviceUnlock, but the AES key that protects { auth_key, wrap_key } is a
+ * Keystore key in the app (Vault.kt), released by the system fingerprint/PIN
+ * prompt; passkey PRF isn't needed. The sealed data stays in localStorage.
+ */
+const APP_UNLOCK_STORAGE = 'e2e_app_unlock_v1';
+
+class AppDeviceUnlock extends DeviceUnlock {
+  _load() {
+    try {
+      const data = JSON.parse(localStorage.getItem(APP_UNLOCK_STORAGE) || '{}');
+      return data && typeof data === 'object' ? data : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _save(entries) {
+    localStorage.setItem(APP_UNLOCK_STORAGE, JSON.stringify(entries));
+  }
+
+  remove(username) {
+    const name = e2e.normalizeUsername(username);
+    const entries = this._load();
+    delete entries[name];
+    this._save(entries);
+    enclaveApp.call('vault.delete', { alias: name }).catch(() => {});
+  }
+
+  async unsupportedReason() {
+    return enclaveApp.call('vault.status');
+  }
+
+  async enroll(username, authKeyHex, wrapKeyB64) {
+    const name = e2e.normalizeUsername(username);
+    const payload = new TextEncoder().encode(JSON.stringify({ auth_key: authKeyHex, wrap_key: wrapKeyB64 }));
+    window.enclaveLock?.expectExternal(); // the PIN screen hides the page
+    const { iv, data } = await enclaveApp.call('vault.seal', { alias: name, data: e2e._buf2b64(payload) });
+    const entries = this._load();
+    entries[name] = { iv, data, created: new Date().toISOString() };
+    this._save(entries);
+  }
+
+  async unlock(username) {
+    const name = e2e.normalizeUsername(username);
+    const entry = this._load()[name];
+    if (!entry) throw new Error('Fingerprint unlock is not set up for this account on this device.');
+    let result;
+    try {
+      window.enclaveLock?.expectExternal(); // the PIN screen hides the page
+      result = await enclaveApp.call('vault.open', { alias: name, iv: entry.iv, data: entry.data });
+    } catch (err) {
+      if (err.name === 'InvalidStateError') {
+        this.remove(name);
+        throw new Error(`${err.message} Fingerprint unlock was turned off; enter your password and enable it again on the Account page.`);
+      }
+      throw err;
+    }
+    const plain = new TextDecoder().decode(e2e._b642buf(result.data));
+    const { auth_key: authKeyHex, wrap_key: wrapKeyB64 } = JSON.parse(plain);
+    return { authKeyHex, wrapKeyB64 };
+  }
+}
+
+const deviceUnlock = enclaveApp ? new AppDeviceUnlock() : new DeviceUnlock();

@@ -84,6 +84,15 @@
             Remove from this device</button>
     </div>
 
+    <div class="keys-panel is-hidden" id="app-panel">
+        <h3>📱 Android app</h3>
+        <p>
+            Connected to <strong id="app-server"></strong>. The app blocks screenshots and screen
+            recordings, and keeps Enclave out of the app switcher preview.
+        </p>
+        <button type="button" id="app-change-server" class="btn btn-secondary btn-sm">Change server</button>
+    </div>
+
     <div class="keys-panel" id="autolock-panel">
         <h3>🔒 Auto-lock on this device</h3>
         <p>
@@ -278,6 +287,15 @@
     });
     await render();
 })();
+
+// ── Android app (only shown inside it) ─────────────────────────────────
+if (enclaveApp) {
+    document.getElementById('app-panel').classList.remove('is-hidden');
+    document.getElementById('app-server').textContent = location.origin;
+    document.getElementById('app-change-server').addEventListener('click', () => {
+        enclaveApp.call('server.change').catch(() => {});
+    });
+}
 
 // ── Auto-lock delay (per device; read by the lock controller in base.html) ──
 (() => {

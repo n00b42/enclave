@@ -214,6 +214,10 @@ document.addEventListener('submit', (event) => {
   let timer = null;
   let leaving = false;
   let leavingTimer = null;
+  // Set by the Android app (Activity onStop/onStart): its WebView doesn't always
+  // report going to the background through document.hidden.
+  let appHidden = false;
+  const isHidden = () => document.hidden || appHidden;
 
   const graceMs = () => {
     const setting = localStorage.getItem('auto_lock') || '60';
@@ -256,11 +260,11 @@ document.addEventListener('submit', (event) => {
   function armTimer() {
     clearTimeout(timer);
     const grace = graceMs();
-    if (grace === null || !document.hidden || !hiddenAt || holds || external || hardLocked || softLocked) return;
+    if (grace === null || !isHidden() || !hiddenAt || holds || external || hardLocked || softLocked) return;
     // When the page is navigating away it is about to be unloaded (or frozen in
     // the back/forward cache): give it a moment instead of locking at once.
     const wait = Math.max(hiddenAt + grace - Date.now(), hiddenForLeave ? 1000 : 0);
-    const fire = () => { if (document.hidden && !holds && !external) lockNow(); };
+    const fire = () => { if (isHidden() && !holds && !external) lockNow(); };
     if (wait <= 0) fire(); else timer = setTimeout(fire, wait);
   }
 
@@ -308,7 +312,10 @@ document.addEventListener('submit', (event) => {
     leavingTimer = setTimeout(() => { leaving = false; }, 3000);
   }
 
-  document.addEventListener('visibilitychange', () => (document.hidden ? onHidden() : onVisible()));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) onHidden();
+    else if (!appHidden) onVisible();
+  });
 
   // Phones: by the time 'visibilitychange' fires, the page no longer paints, so
   // the shield never reaches the screen. Android then shows the last frame in the
@@ -320,7 +327,7 @@ document.addEventListener('submit', (event) => {
       if (event.target === window && !leaving) shield(true);
     });
     addEventListener('focus', (event) => {
-      if (event.target === window && !document.hidden && !hardLocked && !softLocked && !hiddenAt) shield(false);
+      if (event.target === window && !isHidden() && !hardLocked && !softLocked && !hiddenAt) shield(false);
     });
   }
   addEventListener('pagehide', () => { leaving = true; clearTimeout(leavingTimer); });
@@ -333,7 +340,7 @@ document.addEventListener('submit', (event) => {
     hiddenAt = 0;
     hiddenForLeave = false;
     external = false;
-    if (!hardLocked && !softLocked && !document.hidden) shield(false);
+    if (!hardLocked && !softLocked && !isHidden()) shield(false);
   });
   document.addEventListener('click', (event) => {
     if (event.target.closest?.('input[type="file"]')) { enclaveLock.expectExternal(); return; }
@@ -367,13 +374,20 @@ document.addEventListener('submit', (event) => {
     unlocked() {
       hardLocked = false;
       sessionStorage.removeItem('e2e_locked');
-      if (!document.hidden) shield(false);
+      if (!isHidden()) shield(false);
     },
     get locked() { return hardLocked || softLocked; },
+    /** Called by the Android app when it goes to the background (true) or returns (false). */
+    appVisibility(hidden) {
+      if (hidden === appHidden) return;
+      appHidden = hidden;
+      if (document.hidden) return;   // the page already knows
+      if (hidden) onHidden(); else onVisible();
+    },
     verify: null,   // set by the key bootstrap: shows the unlock dialog, resolves when verified
   };
 
-  if (document.hidden) onHidden();
+  if (isHidden()) onHidden();
 })();
 </script>
 <script nonce="{{ csp_nonce }}">

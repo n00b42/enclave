@@ -17,6 +17,8 @@ their names or your password.
 - **Invite-only registration**, rate-limited login, strict Content-Security-Policy
 - **Light and dark theme** (automatic or chosen with the 🌓 button), full-width photo grid
 - **Installable app (PWA)** on phones and desktops; needs HTTPS (or `localhost`)
+- **Auto-lock**: after a delay in the background (per device, on the *Account* page) the app drops decrypted files and keys from memory and asks for the fingerprint or password again. Content is hidden while in the background
+- **Android app** (optional, `android/`): the same web app in a thin wrapper that blocks screenshots and screen recordings and keeps the app switcher preview blank, which browsers can't do. See [Android app](#android-app)
 
 ## Quick start (local)
 
@@ -100,6 +102,8 @@ poetry run python src/manage.py help
 - Fingerprint sign-in then performs a normal login with the auth key (same rate limits), and the unlock prompt uses the wrap key. The password always works as a fallback
 - Anyone who can pass the device's fingerprint/face/PIN check can open the gallery on that device, like a saved password. Remove it on the *Account* page before giving a device away
 - Requires HTTPS (or `localhost`) and a browser with PRF support: current Chrome/Edge (desktop and Android), Safari 18+ on iOS/macOS, Firefox 135+. Without a built-in authenticator the Keys page says it's not available
+
+- In the Android app the same feature uses a key in the Android Keystore instead of a passkey: it can't be exported, and the Keystore only releases it after the system fingerprint/PIN prompt. Adding a new fingerprint to the device turns it off
 
 ### Access control and revocation
 - Public keys (needed to share) are only given out for users you share at least one album with, so user IDs can't be used to list all accounts. The share form reveals whether a username exists; unsuccessful lookups are rate limited
@@ -214,6 +218,30 @@ Use `gthread` workers: gunicorn's default `sync` workers are killed after `--tim
 ### Backups
 Back up the whole `DATA_DIR`. SQLite runs in WAL mode, so either stop the app first or copy the database with `sqlite3 run/secure_gallery.db ".backup backup.db"` and then copy `uploads/`. Without the database the encrypted uploads can't be decrypted, and vice versa.
 
+## Android app
+
+`android/` contains a small Android app (Android 11+) that shows your Enclave server in a WebView.
+The web app is unchanged and still comes from your server; the app adds what a browser can't:
+
+- **No screenshots or screen recordings** (`FLAG_SECURE`), and a blank app switcher preview
+- **Reliable auto-lock**: the app tells the page when it goes to the background
+- **Fingerprint unlock** through the Android Keystore (see above), and **downloads** to the Downloads folder
+- Only your server's pages load inside the app; links to other sites open in the browser
+
+On first start the app asks for the server address (`https://…`). *Account → Change server* switches it.
+
+Build (needs the Android SDK and a JDK 17–21; nothing is downloaded into the project):
+
+```bash
+cd android
+./build.sh            # → app/build/outputs/apk/release/app-release.apk
+adb install app/build/outputs/apk/release/app-release.apk
+```
+
+`build.sh` uses `ANDROID_HOME` (default `/opt/android/sdk`) and `JAVA_HOME` (default
+`/opt/android-studio/jbr`). The release APK is signed with the local debug key so it installs
+directly. To distribute it, add your own signing config in `android/app/build.gradle.kts`.
+
 ## Project structure
 
 ```
@@ -228,6 +256,7 @@ src/
   manage.py       management CLI
   templates/      Jinja templates
   static/         CSS, browser-side encryption (js/e2e-encryption.js), service worker (js/sw.js), fonts, app icons
+android/          optional Android app (WebView wrapper, see "Android app")
 tests/            pytest suite
 run/              DATA_DIR default: database + uploads (not in git)
 ```

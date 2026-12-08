@@ -77,7 +77,7 @@
   function renderDeviceLogin() {
     const box = document.getElementById('device-login');
     const buttons = document.getElementById('device-login-buttons');
-    const usernames = window.PublicKeyCredential ? deviceUnlock.enrolledUsernames() : [];
+    const usernames = (enclaveApp || window.PublicKeyCredential) ? deviceUnlock.enrolledUsernames() : [];
     buttons.replaceChildren(...usernames.map((username) => {
       const button = document.createElement('button');
       button.type = 'button';
