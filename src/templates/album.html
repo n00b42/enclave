@@ -111,6 +111,7 @@
     // Cache of already-decrypted object URLs: mediaId → { url, fileType, filename }
     const decryptedCache = {};
     const posterCache = {};
+    const realPosters = {}; // mediaId → decrypted upload-time thumbnail (not the generated fallback)
     let lightboxCurrentUrl = null;
     let lightboxOwnsUrl = false;
     const cards = Array.from(document.querySelectorAll('.media-card'));
@@ -162,12 +163,15 @@
     function resetVideo(video) {
         video.pause();
         video.removeAttribute('src');
+        video.removeAttribute('poster');
         while (video.firstChild) video.removeChild(video.firstChild);
         video.load();
     }
 
-    function setVideoBlobSource(video, url, filename, preload = 'metadata') {
+    function setVideoBlobSource(video, url, filename, preload = 'metadata', poster = '') {
         resetVideo(video);
+        // Without a poster, Android's WebView shows a grey play-button image instead of the first frame.
+        if (poster) video.poster = poster;
         video.preload = preload;
         video.playsInline = true;
         const source = document.createElement('source');
@@ -301,6 +305,7 @@
             card.insertBefore(img, overlay);
             card.classList.add('has-thumb'); // shows the play indicator
             posterCache[mediaId] = poster;
+            if (poster !== fallbackPoster) realPosters[mediaId] = poster;
             overlay.style.display = '';
             return;
         }
@@ -438,7 +443,7 @@
             img.src = cached ? cached.url : lightboxCurrentUrl;
             img.style.display = '';
         } else {
-            setVideoBlobSource(vid, lightboxCurrentUrl, card.dataset.filename, 'metadata');
+            setVideoBlobSource(vid, lightboxCurrentUrl, card.dataset.filename, 'metadata', realPosters[mediaId]);
             vid.style.display = '';
         }
     };
