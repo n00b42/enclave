@@ -1,6 +1,5 @@
 package app.enclave.android
 
-import android.app.Activity
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -27,7 +26,7 @@ import javax.crypto.spec.GCMParameterSpec
  * result (in the WebView's localStorage), exactly like the browser version.
  * Adding a new fingerprint to the device invalidates the key.
  */
-class Vault(private val activity: Activity, private val origin: String) {
+class Vault(private val activity: MainActivity, private val origin: String) {
     private val authenticators = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -80,6 +79,10 @@ class Vault(private val activity: Activity, private val origin: String) {
     }
 
     private fun authenticate(cipher: Cipher, title: String, reply: Reply, onSuccess: (Cipher) -> Unit) {
+        activity.runWhenForeground { showPrompt(cipher, title, reply, onSuccess) }
+    }
+
+    private fun showPrompt(cipher: Cipher, title: String, reply: Reply, onSuccess: (Cipher) -> Unit) {
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle(title)
             .setAllowedAuthenticators(authenticators)

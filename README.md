@@ -99,7 +99,7 @@ poetry run python src/manage.py help
 ### Fingerprint unlock (per device, optional)
 - Enabled on the *Account* page after confirming the password. It creates a passkey on the device's built-in authenticator (fingerprint, face or device PIN)
 - Each successful check makes the authenticator return a secret (WebAuthn PRF extension). The browser derives a key from it and encrypts the **auth key** and **wrap key** with it. The encrypted data stays in that browser's local storage; the server isn't involved and learns nothing new
-- Fingerprint sign-in then performs a normal login with the auth key (same rate limits), and the unlock prompt uses the wrap key. The password always works as a fallback
+- Fingerprint sign-in then performs a normal login with the auth key (same rate limits), and the unlock prompt uses the wrap key. When the gallery needs unlocking (after the auto-lock, or in a new tab), the fingerprint check starts by itself; the dialog with password and *Log out* only appears if it fails or is cancelled. The password always works as a fallback
 - Anyone who can pass the device's fingerprint/face/PIN check can open the gallery on that device, like a saved password. Remove it on the *Account* page before giving a device away
 - Requires HTTPS (or `localhost`) and a browser with PRF support: current Chrome/Edge (desktop and Android), Safari 18+ on iOS/macOS, Firefox 135+. Without a built-in authenticator the Keys page says it's not available
 

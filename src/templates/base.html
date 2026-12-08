@@ -315,7 +315,18 @@ document.addEventListener('submit', (event) => {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) onHidden();
     else if (!appHidden) onVisible();
+    flushVisibleWaiters();
   });
+
+  // whenVisible(): the automatic fingerprint check must wait until the user is
+  // looking (a lock often happens in the background). Browsers also only allow
+  // passkey prompts in a focused window; the app's own prompt doesn't need focus.
+  const visibleWaiters = [];
+  function flushVisibleWaiters() {
+    if (isHidden() || !(enclaveApp || document.hasFocus())) return;
+    for (const resolve of visibleWaiters.splice(0)) resolve();
+  }
+  addEventListener('focus', flushVisibleWaiters);
 
   // Phones: by the time 'visibilitychange' fires, the page no longer paints, so
   // the shield never reaches the screen. Android then shows the last frame in the
@@ -381,8 +392,17 @@ document.addEventListener('submit', (event) => {
     appVisibility(hidden) {
       if (hidden === appHidden) return;
       appHidden = hidden;
-      if (document.hidden) return;   // the page already knows
-      if (hidden) onHidden(); else onVisible();
+      if (!document.hidden) {        // otherwise the page already knows
+        if (hidden) onHidden(); else onVisible();
+      }
+      flushVisibleWaiters();
+    },
+    /** Resolves once the page is in front (and focused, in a browser). */
+    whenVisible() {
+      return new Promise((resolve) => {
+        visibleWaiters.push(resolve);
+        flushVisibleWaiters();
+      });
     },
     verify: null,   // set by the key bootstrap: shows the unlock dialog, resolves when verified
   };
@@ -462,57 +482,77 @@ document.addEventListener('submit', (event) => {
   }
 
   // ── Password modal. Resolves with the password, null if "Reset Keys", or
-  //    { wrapKeyB64 } after a successful fingerprint unlock (if offered). ──
-  function promptForPassword(title, desc, { showRegen = false, error = '', offerDevice = false } = {}) {
+  //    { wrapKeyB64 } after a successful fingerprint unlock (if offered).
+  //    autoDevice: try the fingerprint right away (once the page is in front)
+  //    and only show the dialog if that fails or is cancelled. ──
+  function promptForPassword(title, desc, { showRegen = false, error = '', offerDevice = false, autoDevice = false } = {}) {
     return new Promise((resolve) => {
-      modalTitle.textContent = title;
-      modalDesc.textContent  = desc;
-      modalPw.value          = '';
-      modalErr.textContent   = error;
-      modalErr.style.display = error ? 'block' : 'none';
-      modalRegen.style.display = showRegen ? '' : 'none';
-      modalDevice.classList.toggle('is-hidden', !offerDevice);
-      modalOverlay.classList.add('active');
-      (offerDevice ? modalDevice : modalPw).focus();
+      if (offerDevice && autoDevice) {
+        (async () => {
+          await enclaveLock.whenVisible();
+          try {
+            const { wrapKeyB64 } = await deviceUnlock.unlock(USER_USERNAME);
+            resolve({ wrapKeyB64 });
+          } catch (err) {
+            // Cancelled: just offer the alternatives. Failed: say why.
+            if (err.name !== 'NotAllowedError') error = `Fingerprint unlock failed: ${err.message}`;
+            show();
+          }
+        })();
+        return;
+      }
+      show();
 
-      function done(value) {
-        modalOverlay.classList.remove('active');
-        modalSubmit.removeEventListener('click', onSubmit);
-        modalRegen.removeEventListener('click', onRegen);
-        modalDevice.removeEventListener('click', onDevice);
-        modalPw.removeEventListener('keydown', onKeydown);
-        modalPw.value = '';
-        resolve(value);
-      }
-      async function onDevice() {
-        modalDevice.disabled = true;
-        try {
-          const { wrapKeyB64 } = await deviceUnlock.unlock(USER_USERNAME);
-          done({ wrapKeyB64 });
-        } catch (err) {
-          modalErr.textContent = err.name === 'NotAllowedError'
-            ? 'Fingerprint check cancelled. Try again or enter your password.'
-            : `Fingerprint unlock failed: ${err.message}`;
-          modalErr.style.display = 'block';
-        } finally {
-          modalDevice.disabled = false;
-        }
-      }
-      function onSubmit() {
-        if (!modalPw.value) {
-          modalErr.textContent = 'Password cannot be empty.';
-          modalErr.style.display = 'block';
-          return;
-        }
-        done(modalPw.value);
-      }
-      function onRegen() { done(null); }
-      function onKeydown(e) { if (e.key === 'Enter') onSubmit(); }
+      function show() {
+        modalTitle.textContent = title;
+        modalDesc.textContent  = desc;
+        modalPw.value          = '';
+        modalErr.textContent   = error;
+        modalErr.style.display = error ? 'block' : 'none';
+        modalRegen.style.display = showRegen ? '' : 'none';
+        modalDevice.classList.toggle('is-hidden', !offerDevice);
+        modalOverlay.classList.add('active');
+        (offerDevice ? modalDevice : modalPw).focus();
 
-      modalSubmit.addEventListener('click', onSubmit);
-      modalRegen.addEventListener('click', onRegen);
-      modalDevice.addEventListener('click', onDevice);
-      modalPw.addEventListener('keydown', onKeydown);
+        function done(value) {
+          modalOverlay.classList.remove('active');
+          modalSubmit.removeEventListener('click', onSubmit);
+          modalRegen.removeEventListener('click', onRegen);
+          modalDevice.removeEventListener('click', onDevice);
+          modalPw.removeEventListener('keydown', onKeydown);
+          modalPw.value = '';
+          resolve(value);
+        }
+        async function onDevice() {
+          modalDevice.disabled = true;
+          try {
+            const { wrapKeyB64 } = await deviceUnlock.unlock(USER_USERNAME);
+            done({ wrapKeyB64 });
+          } catch (err) {
+            modalErr.textContent = err.name === 'NotAllowedError'
+              ? 'Fingerprint check cancelled. Try again or enter your password.'
+              : `Fingerprint unlock failed: ${err.message}`;
+            modalErr.style.display = 'block';
+          } finally {
+            modalDevice.disabled = false;
+          }
+        }
+        function onSubmit() {
+          if (!modalPw.value) {
+            modalErr.textContent = 'Password cannot be empty.';
+            modalErr.style.display = 'block';
+            return;
+          }
+          done(modalPw.value);
+        }
+        function onRegen() { done(null); }
+        function onKeydown(e) { if (e.key === 'Enter') onSubmit(); }
+
+        modalSubmit.addEventListener('click', onSubmit);
+        modalRegen.addEventListener('click', onRegen);
+        modalDevice.addEventListener('click', onDevice);
+        modalPw.addEventListener('keydown', onKeydown);
+      }
     });
   }
 
@@ -560,7 +600,7 @@ document.addEventListener('submit', (event) => {
         offerDevice
           ? 'Use your fingerprint, or enter your login password, to unlock your private key.'
           : 'Enter your login password to unlock your private key in this tab.',
-        { error, offerDevice },
+        { error, offerDevice, autoDevice: attempt === 0 },
       );
       const viaDevice = typeof answer === 'object' && answer !== null;
       setStatus('loading', '⏳ Unlocking…');
@@ -588,14 +628,14 @@ document.addEventListener('submit', (event) => {
   // without touching the unlocked key or reloading the page.
   enclaveLock.verify = async () => {
     let error = '';
-    for (;;) {
+    for (let attempt = 0; ; attempt++) {
       const offerDevice = deviceUnlock.isEnrolled(USER_USERNAME);
       const answer = await promptForPassword(
         '🔒 Enclave is locked',
         offerDevice
           ? 'Use your fingerprint, or enter your password, to continue.'
           : 'Enter your password to continue.',
-        { error, offerDevice },
+        { error, offerDevice, autoDevice: attempt === 0 },
       );
       const viaDevice = typeof answer === 'object' && answer !== null;
       try {

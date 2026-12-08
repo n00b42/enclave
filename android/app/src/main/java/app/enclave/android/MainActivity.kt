@@ -16,6 +16,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -75,8 +76,6 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
 
         root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(0x12, 0x13, 0x16)) }
-        webView = WebView(this)
-        root.addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(buildErrorView())
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(
@@ -86,7 +85,7 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
 
-        configureWebView()
+        createWebView()
 
         onBackPressedDispatcher.addCallback(this) {
             when {
@@ -101,8 +100,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Creates the WebView (again after its renderer was killed) behind the error view. */
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView() {
+    private fun createWebView() {
+        webView = WebView(this)
+        root.addView(webView, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -153,6 +155,22 @@ class MainActivity : ComponentActivity() {
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) showError("Can't reach $origin\n(${error.description})")
+            }
+
+            // Android kills the WebView's renderer under memory pressure, typically
+            // while the app is in the background. Unhandled, that kills the whole app.
+            // Start over with a fresh WebView instead: nothing decrypted survived,
+            // so the page asks to unlock again.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (view !== webView) return true
+                root.removeView(view)
+                view.destroy()
+                bridge?.close()
+                bridge = null
+                createWebView()
+                webView.loadUrl("$origin/")
+                if (stopped) webView.onPause()
+                return true
             }
         }
 
@@ -284,6 +302,20 @@ class MainActivity : ComponentActivity() {
         stopped = false
         webView.onResume()
         reportVisibility()
+        while (foregroundQueue.isNotEmpty()) root.post(foregroundQueue.removeFirst())
+    }
+
+    /**
+     * Runs [block] now, or when the app is next in the foreground. The fingerprint
+     * prompt must not open while the app is in the background (a page that was
+     * locked and reloaded there asks for it right away).
+     */
+    private val foregroundQueue = ArrayDeque<() -> Unit>()
+
+    fun runWhenForeground(block: () -> Unit) {
+        runOnUiThread {
+            if (stopped) foregroundQueue.addLast(block) else block()
+        }
     }
 
     override fun onStop() {
