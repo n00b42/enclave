@@ -1,5 +1,5 @@
 # ── Build stage: resolve dependencies with Poetry into a self-contained venv ──
-FROM python:3.12-slim AS build
+FROM python:3.13-slim AS build
 
 ENV PIP_NO_CACHE_DIR=1 \
     POETRY_VERSION=2.5.2 \
@@ -18,7 +18,7 @@ RUN poetry install --only main --no-root
 
 
 # ── Runtime stage: only Python, the venv and the app (no Poetry, no pip cache) ──
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 LABEL org.opencontainers.image.title="Enclave" \
       org.opencontainers.image.description="End-to-end encrypted photo and video albums" \
