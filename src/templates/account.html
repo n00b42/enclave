@@ -66,22 +66,39 @@
     </div>
 
     <div class="keys-panel" id="device-panel">
-        <h3>👆 Fingerprint unlock on this device</h3>
+        <h3>👆 Fingerprint + PIN on this device</h3>
         <p>
-            Sign in and unlock your encryption with your fingerprint, face or device PIN instead of
-            your password, on this device only. Your keys stay encrypted on the device and can only
-            be released by its fingerprint/face check, so the server learns nothing new. Anyone who
-            can unlock this device can also open your gallery on it.
+            Sign in and unlock with a PIN and your fingerprint (or face / device screen lock) instead
+            of your password, on this device only. Each account on this device gets its own PIN, and
+            the PIN decides which account opens. The sign-in screen looks the same for every account:
+            it never shows which accounts are set up on this device, or how many.
+        </p>
+        <p>
+            Your keys stay encrypted on the device and are only released after the fingerprint check,
+            so the server learns nothing new. Three wrong PINs in a row sign you out and turn
+            fingerprint + PIN off on this device for all accounts; then each account needs its
+            password again.
         </p>
         <p id="device-status">Checking this device…</p>
         <div id="device-enable" class="device-enable-row is-hidden">
-            <input type="password" id="device-password" placeholder="Confirm with your password"
+            <input type="password" id="device-password" placeholder="Your password"
                    autocomplete="current-password">
-            <button type="button" id="device-enable-btn" class="btn">Enable</button>
+            <input type="text" id="device-pin" class="pin-input" placeholder="New PIN (4–12 digits)"
+                   inputmode="numeric" maxlength="12" autocomplete="off" autocapitalize="none"
+                   spellcheck="false" data-1p-ignore data-lpignore="true">
+            <input type="text" id="device-pin-confirm" class="pin-input" placeholder="Repeat PIN"
+                   inputmode="numeric" maxlength="12" autocomplete="off" autocapitalize="none"
+                   spellcheck="false" data-1p-ignore data-lpignore="true">
+            <button type="button" id="device-enable-btn" class="btn">Set PIN</button>
         </div>
         <div id="device-error" class="alert error is-hidden" role="alert"></div>
-        <button type="button" id="device-remove-btn" class="btn btn-danger btn-sm is-hidden">
-            Remove from this device</button>
+        <div id="device-success" class="alert success is-hidden" role="status"></div>
+        <div id="device-remove" class="device-enable-row is-hidden">
+            <button type="button" id="device-remove-btn" class="btn btn-secondary btn-sm">
+                Remove this account from this device</button>
+            <button type="button" id="device-wipe-btn" class="btn btn-danger btn-sm">
+                Turn off for all accounts on this device</button>
+        </div>
     </div>
 
     <div class="keys-panel is-hidden" id="app-panel">
@@ -197,10 +214,10 @@
             if (!res.ok) { show(errorEl, data.error || `Failed (${res.status})`); return; }
             e2e.saveSessionWrapKey(newKeys.wrapKeyB64);
             let message = `Password changed. ${data.signed_out} other device(s) were signed out.`;
-            if (deviceUnlock.isEnrolled(username)) {
-                // The stored fingerprint data holds the old password's keys.
-                deviceUnlock.remove(username);
-                message += ' Fingerprint unlock on this device was turned off; enable it again below.';
+            if (pinUnlock.isSetUp()) {
+                // A PIN slot of this account would still hold the old password's keys
+                // (it is removed when next used). Which accounts have one isn't knowable here.
+                message += ' If you use fingerprint + PIN for this account on this device, set the PIN again below.';
             }
             form.reset();
             show(successEl, message);
@@ -214,42 +231,49 @@
     });
 })();
 
-// ── Fingerprint unlock setup ────────────────────────────────────────────
+// ── Fingerprint + PIN setup ─────────────────────────────────────────────
+// Without the fingerprint this page can't tell (and doesn't show) whether
+// this account has a PIN on this device: see PinUnlock in e2e-encryption.js.
 (async () => {
     const username = document.body.dataset.userUsername;
     const statusEl = document.getElementById('device-status');
     const enableBox = document.getElementById('device-enable');
+    const removeBox = document.getElementById('device-remove');
     const passwordEl = document.getElementById('device-password');
+    const pinEl = document.getElementById('device-pin');
+    const pinConfirmEl = document.getElementById('device-pin-confirm');
     const enableBtn = document.getElementById('device-enable-btn');
     const removeBtn = document.getElementById('device-remove-btn');
+    const wipeBtn = document.getElementById('device-wipe-btn');
     const errorEl = document.getElementById('device-error');
-
-    function showError(message) {
-        errorEl.textContent = message;
-        errorEl.classList.toggle('is-hidden', !message);
-    }
+    const successEl = document.getElementById('device-success');
+    const show = (el, message) => { el.textContent = message; el.classList.toggle('is-hidden', !message); };
+    const failure = (err, what) => (err.name === 'NotAllowedError'
+        ? 'Cancelled.'
+        : err instanceof PinError ? err.message : `${what}: ${err.message}`);
 
     async function render() {
-        const enrolled = deviceUnlock.isEnrolled(username);
-        removeBtn.classList.toggle('is-hidden', !enrolled);
+        const setUp = pinUnlock.isSetUp();
+        removeBox.classList.toggle('is-hidden', !setUp);
         enableBox.classList.add('is-hidden');
-        if (enrolled) {
-            statusEl.textContent = '✅ Enabled on this device.';
-            return;
-        }
-        const reason = await deviceUnlock.unsupportedReason();
+        const reason = await pinUnlock.unsupportedReason();
         if (reason) {
             statusEl.textContent = `Not available: ${reason}`;
             return;
         }
-        statusEl.textContent = 'Not enabled on this device.';
+        statusEl.textContent = setUp
+            ? 'In use on this device. Setting a PIN adds this account, or changes its PIN.'
+            : 'Not set up on this device.';
         enableBox.classList.remove('is-hidden');
     }
 
     async function enable() {
-        showError('');
+        show(errorEl, ''); show(successEl, '');
         const password = passwordEl.value;
-        if (!password) { showError('Enter your password to confirm.'); return; }
+        const pin = pinEl.value.trim();
+        if (!password) { show(errorEl, 'Enter your password to confirm.'); return; }
+        if (!pinUnlock.validPin(pin)) { show(errorEl, `The PIN must be ${PIN_MIN_LENGTH}–${PIN_MAX_LENGTH} digits.`); return; }
+        if (pin !== pinConfirmEl.value.trim()) { show(errorEl, 'The PINs do not match.'); return; }
         enableBtn.disabled = true;
         try {
             enableBtn.textContent = 'Checking…';
@@ -260,29 +284,48 @@
             try {
                 await e2e.unwrapPrivateKey(wrapped, wrapKeyB64);
             } catch {
-                showError('Wrong password.');
+                show(errorEl, 'Wrong password.');
                 return;
             }
             enableBtn.textContent = 'Touch the sensor…';
-            await deviceUnlock.enroll(username, authKeyHex, wrapKeyB64);
-            passwordEl.value = '';
+            await pinUnlock.enroll(username, authKeyHex, wrapKeyB64, pin);
+            passwordEl.value = pinEl.value = pinConfirmEl.value = '';
+            show(successEl, 'PIN set. Use it with your fingerprint on the sign-in and unlock screens.');
         } catch (err) {
-            showError(err.name === 'NotAllowedError'
-                ? 'Cancelled.'
-                : `Could not enable fingerprint unlock: ${err.message}`);
+            show(errorEl, failure(err, 'Could not set up fingerprint + PIN'));
         } finally {
             enableBtn.disabled = false;
-            enableBtn.textContent = 'Enable';
+            enableBtn.textContent = 'Set PIN';
             await render();
         }
     }
 
     enableBtn.addEventListener('click', enable);
-    passwordEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') enable(); });
+    for (const el of [passwordEl, pinEl, pinConfirmEl]) {
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter') enable(); });
+    }
     removeBtn.addEventListener('click', async () => {
-        if (!window.confirm('Remove fingerprint unlock from this device? You will need your password again.')) return;
-        deviceUnlock.remove(username);
-        showError('');
+        show(errorEl, ''); show(successEl, '');
+        if (!window.confirm('Remove this account from fingerprint + PIN on this device? ' +
+                            'Other accounts keep their PINs.')) return;
+        removeBtn.disabled = true;
+        try {
+            show(successEl, await pinUnlock.remove(username)
+                ? 'Removed: this account no longer opens with a PIN on this device.'
+                : 'This account had no PIN on this device.');
+        } catch (err) {
+            show(errorEl, failure(err, 'Could not remove'));
+        } finally {
+            removeBtn.disabled = false;
+            await render();
+        }
+    });
+    wipeBtn.addEventListener('click', async () => {
+        show(errorEl, ''); show(successEl, '');
+        if (!window.confirm('Turn off fingerprint + PIN on this device for ALL accounts? ' +
+                            'Each account then needs its password to set it up again.')) return;
+        pinUnlock.wipe();
+        show(successEl, 'Fingerprint + PIN is off on this device.');
         await render();
     });
     await render();

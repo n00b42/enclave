@@ -101,11 +101,13 @@
         <p id="key-modal-desc">
             Enter your password to unlock your private encryption key.
         </p>
-        <button type="button" id="key-modal-device" class="btn device-unlock-btn is-hidden">👆 Use fingerprint</button>
+        <input type="text" id="key-modal-pin" class="pin-input is-hidden" placeholder="PIN" inputmode="numeric"
+               maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true">
         <input type="password" id="key-modal-password" placeholder="Your password" autocomplete="current-password">
         <div id="key-modal-error"></div>
         <div class="modal-actions">
             <button id="key-modal-submit" class="btn">Unlock</button>
+            <button type="button" id="key-modal-switch" class="btn btn-secondary is-hidden">Use password</button>
           <button id="key-modal-regen" class="btn btn-secondary">Reset Keys</button>
           <button type="button" id="key-modal-logout" class="btn btn-secondary">Log out</button>
         </div>
@@ -166,6 +168,13 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
     if (event.key === 'Escape') for (const button of toggles()) setOpen(button, false);
   });
 })();
+
+// PIN fields (.pin-input) are text inputs masked with CSS, so password managers
+// don't offer to save PINs. Where the masking isn't supported, never show a PIN
+// in clear: fall back to a password field.
+if (!CSS.supports('-webkit-text-security', 'disc')) {
+  for (const input of document.querySelectorAll('.pin-input')) input.type = 'password';
+}
 
 // Confirmation for destructive forms: <form data-confirm="Really?">.
 // (Replaces inline submit-handler attributes, which the CSP blocks — and which were
@@ -315,18 +324,7 @@ document.addEventListener('submit', (event) => {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) onHidden();
     else if (!appHidden) onVisible();
-    flushVisibleWaiters();
   });
-
-  // whenVisible(): the automatic fingerprint check must wait until the user is
-  // looking (a lock often happens in the background). Browsers also only allow
-  // passkey prompts in a focused window; the app's own prompt doesn't need focus.
-  const visibleWaiters = [];
-  function flushVisibleWaiters() {
-    if (isHidden() || !(enclaveApp || document.hasFocus())) return;
-    for (const resolve of visibleWaiters.splice(0)) resolve();
-  }
-  addEventListener('focus', flushVisibleWaiters);
 
   // Phones: by the time 'visibilitychange' fires, the page no longer paints, so
   // the shield never reaches the screen. Android then shows the last frame in the
@@ -395,14 +393,6 @@ document.addEventListener('submit', (event) => {
       if (!document.hidden) {        // otherwise the page already knows
         if (hidden) onHidden(); else onVisible();
       }
-      flushVisibleWaiters();
-    },
-    /** Resolves once the page is in front (and focused, in a browser). */
-    whenVisible() {
-      return new Promise((resolve) => {
-        visibleWaiters.push(resolve);
-        flushVisibleWaiters();
-      });
     },
     verify: null,   // set by the key bootstrap: shows the unlock dialog, resolves when verified
   };
@@ -435,7 +425,9 @@ document.addEventListener('submit', (event) => {
   const modalErr      = document.getElementById('key-modal-error');
   const modalSubmit   = document.getElementById('key-modal-submit');
   const modalRegen    = document.getElementById('key-modal-regen');
-  const modalDevice   = document.getElementById('key-modal-device');
+  const modalPin      = document.getElementById('key-modal-pin');
+  const modalSwitch   = document.getElementById('key-modal-switch');
+  const LOGIN_URL     = {{ url_for('auth.login') | tojson }};
   const RESET = Symbol('reset');
 
   window.__e2eReady = false;
@@ -474,87 +466,127 @@ document.addEventListener('submit', (event) => {
     modalDesc.textContent = message || 'Something went wrong.';
     modalErr.style.display = 'none';
     modalPw.classList.add('is-hidden');
-    modalDevice.classList.add('is-hidden');
+    modalPin.classList.add('is-hidden');
+    modalSwitch.classList.add('is-hidden');
     modalRegen.style.display = 'none';
     modalSubmit.textContent = 'Retry';
     modalSubmit.onclick = () => location.reload();
     modalOverlay.classList.add('active');
   }
 
-  // ── Password modal. Resolves with the password, null if "Reset Keys", or
-  //    { wrapKeyB64 } after a successful fingerprint unlock (if offered).
-  //    autoDevice: try the fingerprint right away (once the page is in front)
-  //    and only show the dialog if that fails or is cancelled. ──
-  function promptForPassword(title, desc, { showRegen = false, error = '', offerDevice = false, autoDevice = false } = {}) {
+  // ── Unlock dialog. Resolves with the password, null if "Reset Keys", or
+  //    { pin } if fingerprint + PIN was chosen (offered if set up on this
+  //    device; it is then the default, "Use password" switches). The PIN
+  //    comes first, so the fingerprint prompt follows a tap (browsers need one). ──
+  function promptForUnlock(title, desc, { showRegen = false, error = '', offerPin = false } = {}) {
     return new Promise((resolve) => {
-      if (offerDevice && autoDevice) {
-        (async () => {
-          await enclaveLock.whenVisible();
-          try {
-            const { wrapKeyB64 } = await deviceUnlock.unlock(USER_USERNAME);
-            resolve({ wrapKeyB64 });
-          } catch (err) {
-            // Cancelled: just offer the alternatives. Failed: say why.
-            if (err.name !== 'NotAllowedError') error = `Fingerprint unlock failed: ${err.message}`;
-            show();
-          }
-        })();
-        return;
+      let mode = offerPin ? 'pin' : 'password';
+      modalTitle.textContent = title;
+      modalPw.value = '';
+      modalPin.value = '';
+      modalErr.textContent   = error;
+      modalErr.style.display = error ? 'block' : 'none';
+      modalRegen.style.display = showRegen ? '' : 'none';
+      modalOverlay.classList.add('active');
+      render();
+
+      function render() {
+        const pin = mode === 'pin';
+        modalDesc.textContent = desc[mode];
+        modalPin.classList.toggle('is-hidden', !pin);
+        modalPw.classList.toggle('is-hidden', pin);
+        modalSubmit.textContent = pin ? '👆 Unlock' : 'Unlock';
+        modalSwitch.textContent = pin ? 'Use password' : 'Use PIN';
+        modalSwitch.classList.toggle('is-hidden', !offerPin);
+        (pin ? modalPin : modalPw).focus();
       }
-      show();
-
-      function show() {
-        modalTitle.textContent = title;
-        modalDesc.textContent  = desc;
-        modalPw.value          = '';
-        modalErr.textContent   = error;
-        modalErr.style.display = error ? 'block' : 'none';
-        modalRegen.style.display = showRegen ? '' : 'none';
-        modalDevice.classList.toggle('is-hidden', !offerDevice);
-        modalOverlay.classList.add('active');
-        (offerDevice ? modalDevice : modalPw).focus();
-
-        function done(value) {
-          modalOverlay.classList.remove('active');
-          modalSubmit.removeEventListener('click', onSubmit);
-          modalRegen.removeEventListener('click', onRegen);
-          modalDevice.removeEventListener('click', onDevice);
-          modalPw.removeEventListener('keydown', onKeydown);
-          modalPw.value = '';
-          resolve(value);
-        }
-        async function onDevice() {
-          modalDevice.disabled = true;
-          try {
-            const { wrapKeyB64 } = await deviceUnlock.unlock(USER_USERNAME);
-            done({ wrapKeyB64 });
-          } catch (err) {
-            modalErr.textContent = err.name === 'NotAllowedError'
-              ? 'Fingerprint check cancelled. Try again or enter your password.'
-              : `Fingerprint unlock failed: ${err.message}`;
-            modalErr.style.display = 'block';
-          } finally {
-            modalDevice.disabled = false;
-          }
-        }
-        function onSubmit() {
-          if (!modalPw.value) {
-            modalErr.textContent = 'Password cannot be empty.';
+      function done(value) {
+        modalOverlay.classList.remove('active');
+        modalSubmit.removeEventListener('click', onSubmit);
+        modalRegen.removeEventListener('click', onRegen);
+        modalSwitch.removeEventListener('click', onSwitch);
+        modalPw.removeEventListener('keydown', onKeydown);
+        modalPin.removeEventListener('keydown', onKeydown);
+        modalPw.value = '';
+        modalPin.value = '';
+        resolve(value);
+      }
+      function onSubmit() {
+        if (mode === 'pin') {
+          const pin = modalPin.value.trim();
+          if (!pin) {
+            modalErr.textContent = 'Enter your PIN.';
             modalErr.style.display = 'block';
             return;
           }
-          done(modalPw.value);
+          done({ pin });
+          return;
         }
-        function onRegen() { done(null); }
-        function onKeydown(e) { if (e.key === 'Enter') onSubmit(); }
-
-        modalSubmit.addEventListener('click', onSubmit);
-        modalRegen.addEventListener('click', onRegen);
-        modalDevice.addEventListener('click', onDevice);
-        modalPw.addEventListener('keydown', onKeydown);
+        if (!modalPw.value) {
+          modalErr.textContent = 'Password cannot be empty.';
+          modalErr.style.display = 'block';
+          return;
+        }
+        done(modalPw.value);
       }
+      function onSwitch() {
+        mode = mode === 'pin' ? 'password' : 'pin';
+        modalErr.style.display = 'none';
+        render();
+      }
+      function onRegen() { done(null); }
+      function onKeydown(e) { if (e.key === 'Enter') onSubmit(); }
+
+      modalSubmit.addEventListener('click', onSubmit);
+      modalRegen.addEventListener('click', onRegen);
+      modalSwitch.addEventListener('click', onSwitch);
+      modalPw.addEventListener('keydown', onKeydown);
+      modalPin.addEventListener('keydown', onKeydown);
     });
   }
+
+  const UNLOCK_DESC = {
+    pin: 'Enter your PIN, then confirm with your fingerprint.',
+    password: 'Enter your login password to unlock your private key in this tab.',
+  };
+  const LOCKED_DESC = {
+    pin: 'Enter your PIN, then confirm with your fingerprint.',
+    password: 'Enter your password to continue.',
+  };
+
+  // Fingerprint + PIN → { wrapKeyB64, discard } of this account. The PIN of
+  // another account switches to it (the page navigates away; never returns).
+  // Too many wrong PINs: sign out (the login page explains why).
+  const leavingPage = () => new Promise(() => {});
+  async function pinWrapKey(pin) {
+    let result;
+    try {
+      result = await e2ePinSignIn(pin, LOGIN_URL, USER_USERNAME);
+    } catch (err) {
+      if (err.name === 'PinWiped') {
+        sessionStorage.setItem('e2e_pin_wiped', '1');
+        document.getElementById('logout-form').submit();
+        return leavingPage();
+      }
+      throw err;
+    }
+    if (result.redirect) {
+      // Signed in to the other account; its wrap key is in sessionStorage.
+      sessionStorage.removeItem('e2e_locked');
+      sessionStorage.removeItem('e2e_hidden_at');
+      location.href = result.redirect;
+      return leavingPage();
+    }
+    return result;
+  }
+
+  function pinErrorMessage(err) {
+    if (err.name === 'NotAllowedError') return 'Fingerprint check cancelled. Try again or use your password.';
+    if (err instanceof PinError) return err.message;
+    return `Fingerprint unlock failed: ${err.message}`;
+  }
+  const PIN_OUT_OF_DATE = 'The keys saved for this PIN no longer match the account and were removed. ' +
+                          'Enter your password.';
 
   function needRelogin(reason) {
     setStatus('error', '⚠️ Log in again to unlock encryption');
@@ -594,26 +626,33 @@ document.addEventListener('submit', (event) => {
     let error = '';
     // While locked there is nothing else to show, so keep asking (or "Log out").
     for (let attempt = 0; attempt < 3 || enclaveLock.locked; attempt++) {
-      const offerDevice = deviceUnlock.isEnrolled(USER_USERNAME);
-      const answer = await promptForPassword(
-        '🔑 Unlock your encryption',
-        offerDevice
-          ? 'Use your fingerprint, or enter your login password, to unlock your private key.'
-          : 'Enter your login password to unlock your private key in this tab.',
-        { error, offerDevice, autoDevice: attempt === 0 },
-      );
-      const viaDevice = typeof answer === 'object' && answer !== null;
+      const answer = await promptForUnlock('🔑 Unlock your encryption', UNLOCK_DESC,
+                                           { error, offerPin: pinUnlock.isSetUp() });
+      const viaPin = typeof answer === 'object' && answer !== null;
       setStatus('loading', '⏳ Unlocking…');
-      const { wrapKeyB64 } = viaDevice ? answer : await e2e.deriveAccountKeys(USER_USERNAME, answer);
+      let wrapKeyB64;
+      let discard = null;
+      if (viaPin) {
+        try {
+          ({ wrapKeyB64, discard } = await pinWrapKey(answer.pin));
+        } catch (err) {
+          error = pinErrorMessage(err);
+          attempt--; // wrong PINs are limited by PinUnlock itself
+          setStatus('error', '⚠️ Could not unlock');
+          continue;
+        }
+      } else {
+        ({ wrapKeyB64 } = await e2e.deriveAccountKeys(USER_USERNAME, answer));
+      }
       try {
         const key = await e2e.unwrapPrivateKey(wrapped, wrapKeyB64);
         e2e.saveSessionWrapKey(wrapKeyB64);
         return key;
       } catch {
-        if (viaDevice) {
+        if (viaPin) {
           // Saved keys no longer match the account (e.g. it was recreated).
-          deviceUnlock.remove(USER_USERNAME);
-          error = 'Fingerprint unlock was out of date and has been removed. Enter your password.';
+          await discard();
+          error = PIN_OUT_OF_DATE;
           attempt--; // not a wrong password
         } else {
           error = 'Wrong password. Try again.';
@@ -628,28 +667,22 @@ document.addEventListener('submit', (event) => {
   // without touching the unlocked key or reloading the page.
   enclaveLock.verify = async () => {
     let error = '';
-    for (let attempt = 0; ; attempt++) {
-      const offerDevice = deviceUnlock.isEnrolled(USER_USERNAME);
-      const answer = await promptForPassword(
-        '🔒 Enclave is locked',
-        offerDevice
-          ? 'Use your fingerprint, or enter your password, to continue.'
-          : 'Enter your password to continue.',
-        { error, offerDevice, autoDevice: attempt === 0 },
-      );
-      const viaDevice = typeof answer === 'object' && answer !== null;
+    for (;;) {
+      const answer = await promptForUnlock('🔒 Enclave is locked', LOCKED_DESC,
+                                           { error, offerPin: pinUnlock.isSetUp() });
+      const viaPin = typeof answer === 'object' && answer !== null;
       try {
-        const { wrapKeyB64 } = viaDevice ? answer : await e2e.deriveAccountKeys(USER_USERNAME, answer);
+        const result = viaPin ? await pinWrapKey(answer.pin) : await e2e.deriveAccountKeys(USER_USERNAME, answer);
         const sessionKey = e2e.loadSessionWrapKey();
         const ok = sessionKey
-          ? wrapKeyB64 === sessionKey
-          : await e2e.unwrapPrivateKey(await e2e.loadWrappedPrivateKeyFromServer(), wrapKeyB64).then(() => true, () => false);
+          ? result.wrapKeyB64 === sessionKey
+          : await e2e.unwrapPrivateKey(await e2e.loadWrappedPrivateKeyFromServer(), result.wrapKeyB64)
+            .then(() => true, () => false);
         if (ok) return;
-        error = viaDevice
-          ? 'Fingerprint unlock is out of date. Enter your password.'
-          : 'Wrong password. Try again.';
+        if (viaPin) await result.discard();
+        error = viaPin ? PIN_OUT_OF_DATE : 'Wrong password. Try again.';
       } catch (err) {
-        error = `Could not check: ${err.message}`;
+        error = viaPin ? pinErrorMessage(err) : `Could not check: ${err.message}`;
       }
     }
   };

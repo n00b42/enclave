@@ -8,7 +8,7 @@ their names or your password.
 
 - **End-to-end encryption**: files, file names and video thumbnails are encrypted in the browser (AES-GCM, one key per file)
 - **One password**: the password never leaves the browser; it unlocks your encryption key in any browser
-- **Fingerprint / face unlock** per device (passkey with the PRF extension), as an alternative to typing the password
+- **Fingerprint + PIN unlock** per device, as an alternative to typing the password. Several accounts can share a device, each with its own PIN; the sign-in screen never shows which accounts are set up there, or how many
 - **Albums and selective sharing**: create, rename and share albums with specific users; revoke access at any time
 - **Key fingerprints**: verify the people you share with, to detect key substitution
 - **Images and videos of any size**: JPG, PNG, GIF, BMP, WebP, MP4, AVI, MOV, MKV, WebM. Files are encrypted and uploaded in 4 MB pieces with a progress bar; interrupted uploads resume where they stopped
@@ -17,7 +17,7 @@ their names or your password.
 - **Invite-only registration**, rate-limited login, strict Content-Security-Policy
 - **Light and dark theme** (automatic or chosen with the 🌓 button), full-width photo grid
 - **Installable app (PWA)** on phones and desktops; needs HTTPS (or `localhost`)
-- **Auto-lock**: after a delay in the background (per device, on the *Account* page) the app drops decrypted files and keys from memory and asks for the fingerprint or password again. Content is hidden while in the background
+- **Auto-lock**: after a delay in the background (per device, on the *Account* page) the app drops decrypted files and keys from memory and asks for the PIN + fingerprint or the password again. Content is hidden while in the background
 - **Android app** (optional, `android/`): the same web app in a thin wrapper that blocks screenshots and screen recordings and keeps the app switcher preview blank, which browsers can't do. See [Android app](#android-app)
 
 ## Quick start (local)
@@ -93,17 +93,20 @@ poetry run python src/manage.py help
 - Registration requires an invite key. Login and registration are rate limited per IP and per username; unknown usernames and wrong passwords get identical responses
 - Every state-changing request (forms, JSON and upload APIs, logout) needs the session's CSRF token; session cookies are additionally `SameSite=Lax`, `HttpOnly` and `Secure`. Logins expire after 24 hours, or after 2 hours without activity
 - Sessions are stored on the server (the cookie only carries a random token, the database only its hash). Logging out, "Sign out" on the *Account* page and a password change end sessions immediately, even if a cookie was copied
-- **Password change** on the *Account* page happens in the browser: the private key is re-encrypted with the new password, so all files stay readable. All other devices are signed out, and fingerprint unlock must be set up again. There is no password *reset*: without the password the private key, and therefore the files, can't be decrypted
+- **Password change** on the *Account* page happens in the browser: the private key is re-encrypted with the new password, so all files stay readable. All other devices are signed out, and the account's fingerprint + PIN must be set up again. There is no password *reset*: without the password the private key, and therefore the files, can't be decrypted
 - Strict Content-Security-Policy with per-request script nonces, plus `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` and HSTS (on HTTPS). Fonts are self-hosted
 
-### Fingerprint unlock (per device, optional)
-- Enabled on the *Account* page after confirming the password. It creates a passkey on the device's built-in authenticator (fingerprint, face or device PIN)
-- Each successful check makes the authenticator return a secret (WebAuthn PRF extension). The browser derives a key from it and encrypts the **auth key** and **wrap key** with it. The encrypted data stays in that browser's local storage; the server isn't involved and learns nothing new
-- Fingerprint sign-in then performs a normal login with the auth key (same rate limits), and the unlock prompt uses the wrap key. When the gallery needs unlocking (after the auto-lock, or in a new tab), the fingerprint check starts by itself; the dialog with password and *Log out* only appears if it fails or is cancelled. The password always works as a fallback
-- Anyone who can pass the device's fingerprint/face/PIN check can open the gallery on that device, like a saved password. Remove it on the *Account* page before giving a device away
-- Requires HTTPS (or `localhost`) and a browser with PRF support: current Chrome/Edge (desktop and Android), Safari 18+ on iOS/macOS, Firefox 135+. Without a built-in authenticator the Keys page says it's not available
-
-- In the Android app the same feature uses a key in the Android Keystore instead of a passkey: it can't be exported, and the Keystore only releases it after the system fingerprint/PIN prompt. Adding a new fingerprint to the device turns it off
+### Fingerprint + PIN (per device, optional)
+- Set up on the *Account* page after confirming the password, by choosing a PIN (4–12 digits). Each account on a device gets its own PIN, and **the PIN decides which account opens**. Example: one account for holiday pictures, another one for party pictures. Both open with your fingerprint, and the PIN picks which one. Someone watching sees the same PIN-and-fingerprint routine every time
+- The device holds **one** secret for all accounts, released only by its fingerprint/face/screen-lock check: in a browser the PRF output of a single passkey with the generic name "Enclave" (so the device's passkey list names no account), in the Android app a value sealed by a single Android Keystore key
+- The browser's local storage holds a table of **8 slots of the same size**. A used slot holds that account's **auth key** and **wrap key**, encrypted with a key derived from the device secret and the PIN. Unused slots hold filler derived from the device secret. Without the device secret, used slots and filler look alike (random bytes): the table shows that fingerprint + PIN is in use on this device, but not for which accounts or how many. The server isn't involved and learns nothing new
+- The sign-in screen and the unlock prompt only ask for a PIN, then the fingerprint, and never list accounts. A wrong PIN looks exactly like the PIN of an account that doesn't exist. In the unlock prompt, another account's PIN switches to that account (the server ends the old session). The *Account* page doesn't show whether an account has a PIN on the device either
+- **Three wrong PINs in a row** (counted across reloads) sign you out and delete the table and the device secret: fingerprint + PIN is then off on that device for all accounts, and each needs its password to set it up again. Guessing a PIN needs the fingerprint for every attempt; there is no offline attack on the table without the device secret
+- Fingerprint sign-in performs a normal login with the auth key (same rate limits), and the unlock prompt uses the wrap key. The password always works as a fallback ("Use password")
+- Anyone who can pass the device's fingerprint/face/screen-lock check **and** knows a PIN can open that account on the device, like a saved password. Before giving a device away, use *Turn off for all accounts on this device* on the *Account* page
+- **What this does not hide:** the server (and its admin) knows both accounts exist and that they sign in from the same device. Someone who knows how Enclave works knows hidden accounts are *possible*, even though they can't prove one exists. Forensics with the unlocked device secret (your fingerprint plus root or memory access) could tell filler from used slots, and comparing copies of the storage from different times shows which slot changed. Files you downloaded, and usernames your browser's password manager saved from the password form, are outside the app
+- Requires HTTPS (or `localhost`) and a browser with PRF support: current Chrome/Edge (desktop and Android), Safari 18+ on iOS/macOS, Firefox 135+. Without a built-in authenticator the *Account* page says it's not available
+- In the Android app, adding a new fingerprint to the device invalidates the Keystore key, which turns fingerprint + PIN off for all accounts
 
 ### Access control and revocation
 - Public keys (needed to share) are only given out for users you share at least one album with, so user IDs can't be used to list all accounts. The share form reveals whether a username exists; unsuccessful lookups are rate limited
@@ -225,7 +228,7 @@ The web app is unchanged and still comes from your server; the app adds what a b
 
 - **No screenshots or screen recordings** (`FLAG_SECURE`), and a blank app switcher preview
 - **Reliable auto-lock**: the app tells the page when it goes to the background
-- **Fingerprint unlock** through the Android Keystore (see above), and **downloads** to the Downloads folder
+- **Fingerprint + PIN** through the Android Keystore (see above), and **downloads** to the Downloads folder
 - Only your server's pages load inside the app; links to other sites open in the browser
 
 On first start the app asks for the server address (`https://…`). *Account → Change server* switches it.
@@ -283,7 +286,7 @@ There are no migrations before the first production release: after schema change
 |---|---|
 | `GET/POST /register`, `GET/POST /login`, `POST /logout` | Authentication (POST bodies are JSON with the derived auth key) |
 | `GET /`, `GET /dashboard` | Albums you own and albums shared with you |
-| `GET /account` | Password change, signed-in devices, fingerprint unlock, key fingerprints |
+| `GET /account` | Password change, signed-in devices, fingerprint + PIN, key fingerprints |
 | `POST /account/sessions/<id>/revoke`, `POST /account/sessions/revoke-others` | Sign out a device / all other devices |
 | `POST /api/account/password` | Change the password (derived keys + re-encrypted private key) |
 | `GET /album/<id>` | Album page (decryption happens in the browser) |
@@ -308,8 +311,9 @@ There are no migrations before the first production release: after schema change
 - **Uploads fail with 413 behind nginx**: set `client_max_body_size 20m` (see above). A 413 from the app itself means the file is above `MAX_FILE_SIZE` or the storage quota is used up
 - **A video doesn't play or a download fails in a private window**: some browsers disable service workers there. Small files fall back to in-memory decryption; for files over 512 MB use a normal window
 - **An upload was interrupted**: open the upload page again and select the same file; it continues where it stopped. Unfinished uploads are listed there and can be discarded
-- **The password is asked again in a new tab**: the unlocked key is cached per browser tab only (in the installed app: each time the app is opened). Enable fingerprint unlock on the *Account* page to use the fingerprint instead
-- **Fingerprint sign-in disappeared**: it's stored per browser; clearing site data removes it. After a password change, or if the account was recreated, the saved sign-in no longer matches and is removed automatically. Set it up again on the *Account* page
+- **The password is asked again in a new tab**: the unlocked key is cached per browser tab only (in the installed app: each time the app is opened). Set up fingerprint + PIN on the *Account* page to use it instead
+- **Fingerprint + PIN disappeared**: it's stored per browser; clearing site data removes it, and so do three wrong PINs in a row (for all accounts on the device). After a password change, or if the account was recreated, that account's saved sign-in no longer matches and is removed the next time its PIN is used. Set it up again on the *Account* page
+- **Fingerprint sign-in is gone after updating**: the earlier fingerprint unlock (one entry per account, without a PIN) showed which accounts were set up on the device. It is removed automatically; set up fingerprint + PIN on the *Account* page
 
 ## Reporting security issues
 

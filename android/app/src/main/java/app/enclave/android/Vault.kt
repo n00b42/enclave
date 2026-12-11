@@ -19,12 +19,13 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * Fingerprint unlock for the app (replaces the passkey/PRF version the browser uses).
  *
- * Per server and account, an AES-256 key lives in the Android Keystore (hardware
+ * Per alias (and server), an AES-256 key lives in the Android Keystore (hardware
  * backed where available) and can't be exported. Each use needs a successful
  * fingerprint/face check or the device PIN, enforced by the Keystore itself.
- * The page sends { auth_key, wrap_key } to be sealed and keeps only the sealed
- * result (in the WebView's localStorage), exactly like the browser version.
- * Adding a new fingerprint to the device invalidates the key.
+ * The page (PinUnlock in e2e-encryption.js) uses one alias per server: it seals
+ * its random device secret and keeps only the sealed result in the WebView's
+ * localStorage. It must not use one alias per account (that would show which
+ * accounts are set up). Adding a new fingerprint to the device invalidates the key.
  */
 class Vault(private val activity: MainActivity, private val origin: String) {
     private val authenticators = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
@@ -119,7 +120,7 @@ class Vault(private val activity: MainActivity, private val origin: String) {
                 .build())
         }.generateKey()
 
-    /** One key per server and account. */
+    /** One key per server and alias. */
     private fun alias(name: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest("$origin|$name".toByteArray())
         return "enclave-unlock-" + digest.joinToString("") { "%02x".format(it) }

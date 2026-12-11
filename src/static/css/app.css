@@ -698,9 +698,21 @@ header nav .theme-toggle:hover {
     flex-wrap: wrap;
 }
 
-.device-enable-row input[type="password"] {
-    flex: 1 1 220px;
+.device-enable-row input[type="password"],
+.device-enable-row .pin-input {
+    flex: 1 1 160px;
     width: auto;
+}
+
+/* PIN fields are text inputs (so password managers don't offer to save them)
+   that are masked like password fields. */
+.pin-input {
+    -webkit-text-security: disc;
+    letter-spacing: 0.2em;
+}
+
+.pin-input::placeholder {
+    letter-spacing: normal;
 }
 
 #device-status {

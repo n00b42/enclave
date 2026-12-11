@@ -600,14 +600,16 @@ def test_dashboard_header_with_create_button(client, make_user, make_album, logi
     assert 'My Albums' in header and '/create' in header  # also shown when there are no albums yet
 
 
-def test_fingerprint_unlock_ui_present(client, make_user, login):
+def test_fingerprint_pin_ui_present(client, make_user, login):
     login_html = client.get('/login').get_data(as_text=True)
-    assert 'id="device-login"' in login_html and 'deviceUnlock.unlock' in login_html
+    assert 'id="pin-login"' in login_html and 'e2ePinSignIn(' in login_html
+    # The sign-in screen must not be able to list accounts set up on the device.
+    assert 'enrolledUsernames' not in login_html
     make_user('alice')
     login(client, 'alice')
     keys_html = client.get('/account').get_data(as_text=True)
-    assert 'id="device-panel"' in keys_html and 'deviceUnlock.enroll' in keys_html
-    assert 'id="key-modal-device"' in keys_html  # unlock prompt (base template)
+    assert 'id="device-panel"' in keys_html and 'pinUnlock.enroll(' in keys_html
+    assert 'id="key-modal-pin"' in keys_html  # unlock prompt (base template)
 
 
 # ---------------------------------------------------------------------------

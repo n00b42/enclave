@@ -737,61 +737,69 @@ async function e2ePostJson(url, body) {
 }
 
 /**
- * Fingerprint / face unlock ("device unlock") using a passkey with the PRF extension.
+ * Fingerprint + PIN unlock ("PIN unlock"): per device, for any number of
+ * accounts, without showing which or how many accounts are set up.
  *
- * Enrolling creates a passkey on this device's built-in authenticator. Each
- * successful fingerprint/face check (or device PIN) makes the authenticator
- * return the same secret (PRF output) for our salt. We derive an AES key from
- * it and encrypt { auth_key, wrap_key } with it. The ciphertext stays in this
- * browser's localStorage; the server is not involved and learns nothing new.
+ *   fingerprint → device secret (one per device, shared by all accounts)
+ *   device secret + PIN → slot key → { username, auth_key (sign in), wrap_key (unlock) }
  *
- *   fingerprint → PRF secret → AES key → { auth_key (sign in), wrap_key (unlock) }
+ * Device secret: in a browser the PRF output of ONE passkey with the generic
+ * name "Enclave"; in the Android app a random value sealed by ONE Keystore key
+ * (Vault.kt). Both are only released after the device's fingerprint/face/PIN check.
  *
- * Anyone who can pass the device's user verification can therefore sign in on
- * this device, just like a saved password. Remove it from the Keys page.
+ * localStorage holds a table of PIN_SLOTS slots of equal size:
+ *   used slot   = tag (16) ‖ iv (12) ‖ AES-GCM(slot key, JSON {u, a, w} zero-padded to PIN_SLOT_PLAIN)
+ *   unused slot = filler i, derived from the device secret
+ * Without the device secret, used slots and filler are indistinguishable
+ * random bytes: the table shows that PIN unlock is used on this device, not
+ * for whom or for how many accounts.
+ *   • slot key = HKDF(device secret, salt SHA-256(PIN)): the PIN picks the account.
+ *     A wrong PIN looks exactly like the PIN of an account that doesn't exist.
+ *   • tag = HKDF(device secret, username): the signed-in account finds its own
+ *     slot (to replace or remove it) without knowing its PIN.
+ *   • filler i = HKDF(device secret, i): setup finds a free slot without
+ *     knowing the PINs of the other accounts.
+ * No Argon2 on the PIN: guessing it needs the device secret, i.e. the
+ * fingerprint, for every try. PIN_MAX_FAILURES wrong PINs in a row (counted
+ * across reloads) delete the table and the device secret: every account then
+ * needs its password again.
+ *
+ * Anyone who can pass the device's fingerprint check AND knows a PIN can sign
+ * in to that PIN's account on this device, like a saved password.
  */
-const DEVICE_UNLOCK_STORAGE = 'e2e_device_unlock_v1';
-const DEVICE_UNLOCK_HKDF_INFO = 'enclave|device-unlock|v1';
+const PIN_UNLOCK_STORAGE = 'e2e_pin_unlock_v1';
+const PIN_SLOTS = 8;
+const PIN_SLOT_PLAIN = 256;
+const PIN_SLOT_SIZE = 16 + 12 + PIN_SLOT_PLAIN + 16;
+const PIN_MIN_LENGTH = 4;
+const PIN_MAX_LENGTH = 12;
+const PIN_MAX_FAILURES = 3;
+const PIN_APP_ALIAS = 'enclave:device'; // ':' can't occur in usernames (the old per-account aliases)
+const PIN_LEGACY_STORAGE = ['e2e_device_unlock_v1', 'e2e_app_unlock_v1'];
 
-class DeviceUnlock {
-  _load() {
-    try {
-      const data = JSON.parse(localStorage.getItem(DEVICE_UNLOCK_STORAGE) || '{}');
-      return data && typeof data === 'object' ? data : {};
-    } catch {
-      return {};
-    }
+/** Errors with a name the pages react to (message is shown to the user as is). */
+class PinError extends Error {
+  constructor(message, name) {
+    super(message);
+    this.name = name;
   }
+}
 
-  _save(entries) {
-    localStorage.setItem(DEVICE_UNLOCK_STORAGE, JSON.stringify(entries));
+function pinCredentialIdB64url(b64) {
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Ask the device to drop a passkey we no longer use from its list (newer browsers only). */
+function pinForgetPasskey(credentialIdB64) {
+  if (typeof PublicKeyCredential?.signalUnknownCredential === 'function') {
+    PublicKeyCredential.signalUnknownCredential({
+      rpId: location.hostname, credentialId: pinCredentialIdB64url(credentialIdB64),
+    }).catch(() => {});
   }
+}
 
-  /** Usernames with fingerprint unlock set up on this device. */
-  enrolledUsernames() {
-    return Object.keys(this._load()).sort();
-  }
-
-  isEnrolled(username) {
-    return Object.hasOwn(this._load(), e2e.normalizeUsername(username));
-  }
-
-  remove(username) {
-    const entries = this._load();
-    const entry = entries[e2e.normalizeUsername(username)];
-    delete entries[e2e.normalizeUsername(username)];
-    this._save(entries);
-    // Ask the device to drop the now unused passkey from its list (newer browsers only).
-    if (entry && typeof PublicKeyCredential?.signalUnknownCredential === 'function') {
-      const credentialId = entry.credential_id.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId }).catch(() => {});
-    }
-  }
-
-  /**
-   * Returns null if this browser/device can be used, otherwise a reason to show.
-   * (Whether the authenticator really supports PRF is only certain after enrolling.)
-   */
+/** Device secret in a browser: PRF output of one discoverable passkey named "Enclave". */
+const pinPasskeySecret = {
   async unsupportedReason() {
     if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
       return 'This browser does not support passkeys here (HTTPS is required).';
@@ -808,15 +816,7 @@ class DeviceUnlock {
       } catch { /* unknown: try anyway */ }
     }
     return null;
-  }
-
-  async _aesKey(prfOutput, salt) {
-    const base = await crypto.subtle.importKey('raw', prfOutput, 'HKDF', false, ['deriveKey']);
-    return crypto.subtle.deriveKey(
-      { name: 'HKDF', hash: 'SHA-256', salt, info: new TextEncoder().encode(DEVICE_UNLOCK_HKDF_INFO) },
-      base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
-    );
-  }
+  },
 
   async _prf(credentialId, salt) {
     window.enclaveLock?.expectExternal(); // the system's fingerprint sheet may hide the page
@@ -834,20 +834,17 @@ class DeviceUnlock {
     const first = assertion?.getClientExtensionResults()?.prf?.results?.first;
     if (!first) throw new Error('The authenticator did not return a PRF result.');
     return first;
-  }
+  },
 
-  /**
-   * Set up fingerprint unlock for `username` on this device. The caller must
-   * have verified that authKeyHex/wrapKeyB64 belong to the account.
-   */
-  async enroll(username, authKeyHex, wrapKeyB64) {
-    const name = e2e.normalizeUsername(username);
+  async create() {
     const salt = crypto.getRandomValues(new Uint8Array(32));
     window.enclaveLock?.expectExternal(); // the system's passkey sheet may hide the page
     const credential = await navigator.credentials.create({
       publicKey: {
         rp: { name: 'Enclave' },
-        user: { id: crypto.getRandomValues(new Uint8Array(16)), name, displayName: name },
+        // The same generic name for everyone: the device's passkey list must not
+        // show which accounts use it.
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Enclave', displayName: 'Enclave' },
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
         authenticatorSelection: {
@@ -863,125 +860,315 @@ class DeviceUnlock {
       },
     });
     const credentialId = new Uint8Array(credential.rawId);
+    const credentialIdB64 = e2e._buf2b64(credentialId);
     const unsupported = () => {
-      // Drop the useless passkey from the device's list again (newer browsers only).
-      if (typeof PublicKeyCredential?.signalUnknownCredential === 'function') {
-        const id = e2e._buf2b64(credentialId).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId: id }).catch(() => {});
-      }
+      pinForgetPasskey(credentialIdB64);
       return new Error('This authenticator does not support the PRF extension needed for unlocking.');
     };
     const prf = credential.getClientExtensionResults()?.prf;
     if (prf?.enabled === false) throw unsupported();
     // Some authenticators report nothing or only return PRF results on use,
     // not on creation: ask once more before giving up.
-    let prfOutput = prf?.results?.first;
-    if (!prfOutput) {
+    let secret = prf?.results?.first;
+    if (!secret) {
       try {
-        prfOutput = await this._prf(credentialId, salt);
+        secret = await this._prf(credentialId, salt);
       } catch (err) {
-        if (err?.name === 'NotAllowedError') throw err;   // cancelled by the user
+        if (err?.name === 'NotAllowedError') throw err; // cancelled by the user
         throw unsupported();
       }
     }
+    return { state: { credential_id: credentialIdB64, salt: e2e._buf2b64(salt) }, secret };
+  },
 
-    const key = await this._aesKey(prfOutput, salt);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const payload = new TextEncoder().encode(JSON.stringify({ auth_key: authKeyHex, wrap_key: wrapKeyB64 }));
-    const data = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, key, payload,
-    );
-    const entries = this._load();
-    entries[name] = {
-      credential_id: e2e._buf2b64(credentialId),
-      salt: e2e._buf2b64(salt),
-      iv: e2e._buf2b64(iv),
-      data: e2e._buf2b64(data),
-      created: new Date().toISOString(),
-    };
-    this._save(entries);
-  }
+  open(state) {
+    return this._prf(new Uint8Array(e2e._b642buf(state.credential_id)), new Uint8Array(e2e._b642buf(state.salt)));
+  },
 
-  /** Fingerprint check → { authKeyHex, wrapKeyB64 }. Throws if cancelled or failed. */
-  async unlock(username) {
-    const name = e2e.normalizeUsername(username);
-    const entry = this._load()[name];
-    if (!entry) throw new Error('Fingerprint unlock is not set up for this account on this device.');
-    const salt = new Uint8Array(e2e._b642buf(entry.salt));
-    const prfOutput = await this._prf(new Uint8Array(e2e._b642buf(entry.credential_id)), salt);
-    const key = await this._aesKey(prfOutput, salt);
-    const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: e2e._b642buf(entry.iv), additionalData: new TextEncoder().encode(name) },
-      key, e2e._b642buf(entry.data),
-    );
-    const { auth_key: authKeyHex, wrap_key: wrapKeyB64 } = JSON.parse(new TextDecoder().decode(plain));
-    return { authKeyHex, wrapKeyB64 };
-  }
-}
+  forget(state) {
+    if (state?.credential_id) pinForgetPasskey(state.credential_id);
+  },
+};
 
-/**
- * Fingerprint unlock in the Android app. Same interface and the same idea as
- * DeviceUnlock, but the AES key that protects { auth_key, wrap_key } is a
- * Keystore key in the app (Vault.kt), released by the system fingerprint/PIN
- * prompt; passkey PRF isn't needed. The sealed data stays in localStorage.
- */
-const APP_UNLOCK_STORAGE = 'e2e_app_unlock_v1';
-
-class AppDeviceUnlock extends DeviceUnlock {
-  _load() {
-    try {
-      const data = JSON.parse(localStorage.getItem(APP_UNLOCK_STORAGE) || '{}');
-      return data && typeof data === 'object' ? data : {};
-    } catch {
-      return {};
-    }
-  }
-
-  _save(entries) {
-    localStorage.setItem(APP_UNLOCK_STORAGE, JSON.stringify(entries));
-  }
-
-  remove(username) {
-    const name = e2e.normalizeUsername(username);
-    const entries = this._load();
-    delete entries[name];
-    this._save(entries);
-    enclaveApp.call('vault.delete', { alias: name }).catch(() => {});
-  }
-
-  async unsupportedReason() {
+/** Device secret in the Android app: a random value sealed by one Keystore key (Vault.kt). */
+const pinAppSecret = {
+  unsupportedReason() {
     return enclaveApp.call('vault.status');
-  }
+  },
 
-  async enroll(username, authKeyHex, wrapKeyB64) {
-    const name = e2e.normalizeUsername(username);
-    const payload = new TextEncoder().encode(JSON.stringify({ auth_key: authKeyHex, wrap_key: wrapKeyB64 }));
+  async create() {
+    const secret = crypto.getRandomValues(new Uint8Array(32));
     window.enclaveLock?.expectExternal(); // the PIN screen hides the page
-    const { iv, data } = await enclaveApp.call('vault.seal', { alias: name, data: e2e._buf2b64(payload) });
-    const entries = this._load();
-    entries[name] = { iv, data, created: new Date().toISOString() };
-    this._save(entries);
-  }
+    const { iv, data } = await enclaveApp.call('vault.seal', { alias: PIN_APP_ALIAS, data: e2e._buf2b64(secret) });
+    return { state: { iv, data }, secret };
+  },
 
-  async unlock(username) {
-    const name = e2e.normalizeUsername(username);
-    const entry = this._load()[name];
-    if (!entry) throw new Error('Fingerprint unlock is not set up for this account on this device.');
-    let result;
+  async open(state) {
     try {
       window.enclaveLock?.expectExternal(); // the PIN screen hides the page
-      result = await enclaveApp.call('vault.open', { alias: name, iv: entry.iv, data: entry.data });
+      const result = await enclaveApp.call('vault.open', { alias: PIN_APP_ALIAS, iv: state.iv, data: state.data });
+      return e2e._b642buf(result.data);
     } catch (err) {
       if (err.name === 'InvalidStateError') {
-        this.remove(name);
-        throw new Error(`${err.message} Fingerprint unlock was turned off; enter your password and enable it again on the Account page.`);
+        throw new PinError(`${err.message} Fingerprint + PIN was turned off on this device. ` +
+                           'Sign in with your password and set it up again on the Account page.', 'PinInvalidated');
       }
       throw err;
     }
-    const plain = new TextDecoder().decode(e2e._b642buf(result.data));
-    const { auth_key: authKeyHex, wrap_key: wrapKeyB64 } = JSON.parse(plain);
-    return { authKeyHex, wrapKeyB64 };
+  },
+
+  forget() {
+    enclaveApp.call('vault.delete', { alias: PIN_APP_ALIAS }).catch(() => {});
+  },
+};
+
+class PinUnlock {
+  constructor() {
+    this._backend = enclaveApp ? pinAppSecret : pinPasskeySecret;
+  }
+
+  _load() {
+    try {
+      const table = JSON.parse(localStorage.getItem(PIN_UNLOCK_STORAGE) || 'null');
+      if (table && typeof table === 'object' && table.device
+          && Array.isArray(table.slots) && table.slots.length === PIN_SLOTS) return table;
+    } catch { /* unreadable: treated as not set up */ }
+    return null;
+  }
+
+  _save(table) {
+    localStorage.setItem(PIN_UNLOCK_STORAGE, JSON.stringify(table));
+  }
+
+  /** Whether fingerprint + PIN is set up on this device (for some account; never says which). */
+  isSetUp() {
+    return this._load() !== null;
+  }
+
+  /** null if this browser/device can be used, otherwise a reason to show. */
+  unsupportedReason() {
+    return this._backend.unsupportedReason();
+  }
+
+  validPin(pin) {
+    return new RegExp(`^[0-9]{${PIN_MIN_LENGTH},${PIN_MAX_LENGTH}}$`).test(String(pin));
+  }
+
+  /** Delete the table and the device secret: fingerprint + PIN is off for every account. */
+  wipe() {
+    const table = this._load();
+    localStorage.removeItem(PIN_UNLOCK_STORAGE);
+    if (table) this._backend.forget(table.device);
+  }
+
+  async _keys(secret) {
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits', 'deriveKey']);
+    const hkdf = (info, salt = new Uint8Array(0)) => ({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(info) });
+    const bits = async (info, bytes) => new Uint8Array(await crypto.subtle.deriveBits(hkdf(info), base, bytes * 8));
+    return {
+      filler: (index) => bits(`enclave|pin|filler|${index}`, PIN_SLOT_SIZE),
+      tag: (username) => bits(`enclave|pin|tag|${username}`, 16),
+      async slotKey(pin) {
+        const salt = await crypto.subtle.digest('SHA-256', enc.encode(`enclave|pin|${pin}`));
+        return crypto.subtle.deriveKey(
+          hkdf('enclave|pin|slot', salt), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+        );
+      },
+    };
+  }
+
+  /** Fingerprint check → device secret. A device whose secret is gone is wiped. */
+  async _secret(table) {
+    try {
+      return await this._backend.open(table.device);
+    } catch (err) {
+      if (err.name === 'PinInvalidated') this.wipe();
+      throw err;
+    }
+  }
+
+  static _equal(a, b) {
+    return a.length === b.length && a.every((byte, i) => byte === b[i]);
+  }
+
+  async _seal(slotKey, tag, username, authKeyHex, wrapKeyB64) {
+    const json = new TextEncoder().encode(JSON.stringify({ u: username, a: authKeyHex, w: wrapKeyB64 }));
+    if (json.length > PIN_SLOT_PLAIN) throw new Error('This username is too long for fingerprint + PIN.');
+    const plain = new Uint8Array(PIN_SLOT_PLAIN); // zero padding: every slot has the same size
+    plain.set(json);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: tag }, slotKey, plain));
+    const slot = new Uint8Array(PIN_SLOT_SIZE);
+    slot.set(tag, 0);
+    slot.set(iv, 16);
+    slot.set(sealed, 28);
+    return e2e._buf2b64(slot);
+  }
+
+  /** The slot's { username, authKeyHex, wrapKeyB64 } if slotKey opens it, else null. */
+  async _open(slotKey, slotB64) {
+    const slot = new Uint8Array(e2e._b642buf(slotB64));
+    if (slot.length !== PIN_SLOT_SIZE) return null;
+    let plain;
+    try {
+      plain = new Uint8Array(await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: slot.subarray(16, 28), additionalData: slot.subarray(0, 16) },
+        slotKey, slot.subarray(28),
+      ));
+    } catch {
+      return null;
+    }
+    const end = plain.indexOf(0);
+    const { u, a, w } = JSON.parse(new TextDecoder().decode(end < 0 ? plain : plain.subarray(0, end)));
+    return { username: u, authKeyHex: a, wrapKeyB64: w };
+  }
+
+  /**
+   * Set up (or change) the PIN of `username` on this device. The caller must
+   * have verified that authKeyHex/wrapKeyB64 belong to the account.
+   */
+  async enroll(username, authKeyHex, wrapKeyB64, pin) {
+    if (!this.validPin(pin)) throw new PinError(`The PIN must be ${PIN_MIN_LENGTH}-${PIN_MAX_LENGTH} digits.`, 'PinInvalid');
+    const name = e2e.normalizeUsername(username);
+    let table = this._load();
+    let secret;
+    if (table) {
+      secret = await this._secret(table);
+    } else {
+      const created = await this._backend.create();
+      secret = created.secret;
+      const keys = await this._keys(secret);
+      const slots = [];
+      for (let i = 0; i < PIN_SLOTS; i++) slots.push(e2e._buf2b64(await keys.filler(i)));
+      // Only saved together with the account's slot below: a failed setup leaves nothing behind.
+      table = { device: created.state, slots, failures: 0 };
+    }
+    const keys = await this._keys(secret);
+    const slotKey = await keys.slotKey(pin);
+    const tag = await keys.tag(name);
+    const slots = table.slots.map((s) => new Uint8Array(e2e._b642buf(s)));
+
+    let index = slots.findIndex((slot) => PinUnlock._equal(slot.subarray(0, 16), tag));
+    for (let i = 0; i < PIN_SLOTS; i++) {
+      if (i !== index && await this._open(slotKey, table.slots[i])) {
+        throw new PinError('This PIN is already used on this device. Choose a different PIN.', 'PinTaken');
+      }
+    }
+    if (index < 0) {
+      const free = [];
+      for (let i = 0; i < PIN_SLOTS; i++) {
+        if (PinUnlock._equal(slots[i], await keys.filler(i))) free.push(i);
+      }
+      if (!free.length) {
+        throw new PinError(`Fingerprint + PIN is already set up for ${PIN_SLOTS} accounts on this device, the maximum.`, 'PinFull');
+      }
+      index = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
+    }
+    table.slots[index] = await this._seal(slotKey, tag, name, authKeyHex, wrapKeyB64);
+    table.failures = 0;
+    this._save(table);
+  }
+
+  /**
+   * Remove `username` from this device (needs the fingerprint, not the PIN).
+   * Returns false if it wasn't set up here.
+   */
+  async remove(username) {
+    const table = this._load();
+    if (!table) return false;
+    const keys = await this._keys(await this._secret(table));
+    const tag = await keys.tag(e2e.normalizeUsername(username));
+    const index = table.slots.findIndex((s) => PinUnlock._equal(new Uint8Array(e2e._b642buf(s)).subarray(0, 16), tag));
+    if (index < 0) return false;
+    const current = this._load() || table;
+    current.slots[index] = e2e._buf2b64(await keys.filler(index));
+    this._save(current);
+    return true;
+  }
+
+  /**
+   * Fingerprint check, then the PIN picks the account → { username, authKeyHex,
+   * wrapKeyB64, discard() }. discard() removes that slot (if its keys are out of date).
+   * Throws NotAllowedError if the fingerprint check is cancelled (not counted),
+   * WrongPin (err.attemptsLeft) or, after PIN_MAX_FAILURES wrong PINs in a row, PinWiped.
+   */
+  async unlock(pin) {
+    const table = this._load();
+    if (!table) throw new PinError('Fingerprint + PIN is not set up on this device.', 'PinNotSetUp');
+    const keys = await this._keys(await this._secret(table));
+    // Counted before trying, so closing the app in between doesn't reset the count.
+    table.failures = (Number(table.failures) || 0) + 1;
+    this._save(table);
+
+    const slotKey = await keys.slotKey(String(pin));
+    for (let i = 0; i < PIN_SLOTS; i++) {
+      const found = await this._open(slotKey, table.slots[i]);
+      if (!found) continue;
+      table.failures = 0;
+      this._save(table);
+      const discard = async () => {
+        const current = this._load();
+        if (!current) return;
+        current.slots[i] = e2e._buf2b64(await keys.filler(i));
+        this._save(current);
+      };
+      return { ...found, discard };
+    }
+
+    if (table.failures >= PIN_MAX_FAILURES) {
+      this.wipe();
+      throw new PinError('Too many wrong PINs: fingerprint + PIN was turned off on this device for all accounts. ' +
+                         'Sign in with your password.', 'PinWiped');
+    }
+    const left = PIN_MAX_FAILURES - table.failures;
+    const error = new PinError(`Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 'WrongPin');
+    error.attemptsLeft = left;
+    throw error;
   }
 }
 
-const deviceUnlock = enclaveApp ? new AppDeviceUnlock() : new DeviceUnlock();
+const pinUnlock = new PinUnlock();
+
+/**
+ * Fingerprint + PIN → signed in. The PIN picks the account:
+ *   • it belongs to `currentUsername` (unlock prompt of a signed-in page):
+ *     returns { wrapKeyB64, discard } without a server request;
+ *   • any other account: signs in to it at `loginUrl` (the server ends the
+ *     current session) and returns { redirect }.
+ * A slot whose keys no longer work (password changed) is removed (PinStale).
+ * Errors carry a message for the user that never names an account.
+ */
+async function e2ePinSignIn(pin, loginUrl, currentUsername = null) {
+  const slot = await pinUnlock.unlock(pin);
+  if (currentUsername && slot.username === e2e.normalizeUsername(currentUsername)) {
+    return { wrapKeyB64: slot.wrapKeyB64, discard: slot.discard };
+  }
+  const { res, data } = await e2ePostJson(loginUrl, { username: slot.username, auth_key: slot.authKeyHex });
+  if (res.status === 401) {
+    await slot.discard();
+    throw new PinError('This PIN\'s saved sign-in no longer works (was the password changed?) and was removed. ' +
+                       'Sign in with the password and set up the PIN again on the Account page.', 'PinStale');
+  }
+  if (!res.ok || data.status !== 'ok') throw new Error(data.error || `Login failed (${res.status})`);
+  e2e.saveSessionWrapKey(slot.wrapKeyB64);
+  return { redirect: data.redirect };
+}
+
+// The earlier fingerprint unlock stored one entry per username (readable in
+// localStorage) and one passkey or Keystore key per account. Remove it: it
+// would show which accounts are set up on this device.
+(() => {
+  if (typeof localStorage === 'undefined') return;
+  for (const key of PIN_LEGACY_STORAGE) {
+    const raw = localStorage.getItem(key);
+    if (raw === null) continue;
+    localStorage.removeItem(key);
+    let entries = {};
+    try { entries = JSON.parse(raw) || {}; } catch { /* nothing to clean up */ }
+    for (const [name, entry] of Object.entries(entries)) {
+      if (entry?.credential_id) pinForgetPasskey(entry.credential_id);
+      else if (enclaveApp) enclaveApp.call('vault.delete', { alias: name }).catch(() => {});
+    }
+  }
+})();

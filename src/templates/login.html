@@ -7,8 +7,15 @@
     <div class="auth-card">
         <h2>Welcome Back</h2>
         <div id="login-error" class="alert error is-hidden" role="alert"></div>
-        <div id="device-login" class="device-login is-hidden">
-            <div id="device-login-buttons"></div>
+        {# Fingerprint + PIN: the same for every device that has it, never lists accounts.
+           Not a form with a password field, so password managers don't offer to save the PIN. #}
+        <div id="pin-login" class="device-login is-hidden">
+            <div class="form-group">
+                <label for="pin-login-pin">PIN</label>
+                <input type="text" id="pin-login-pin" class="pin-input" inputmode="numeric" maxlength="12"
+                       autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true">
+            </div>
+            <button type="button" id="pin-login-submit" class="btn device-unlock-btn">👆 Unlock with fingerprint</button>
             <p class="device-login-or">or sign in with your password</p>
         </div>
         <form id="login-form" method="POST" class="form-centered" novalidate>
@@ -39,56 +46,49 @@
     errorEl.classList.remove('is-hidden');
   }
 
-  // ── Fingerprint sign-in (set up per device on the Keys page) ─────────────
-  // The fingerprint releases the saved auth key + wrap key; the login request
-  // is the same as with a password (and rate limited the same way).
-  async function deviceLogin(username, button) {
+  // ── Fingerprint + PIN sign-in (set up per device on the Account page) ──
+  // The PIN picks the account; the login request is the same as with a
+  // password (and rate limited the same way). See PinUnlock in e2e-encryption.js.
+  const pinBox = document.getElementById('pin-login');
+  const pinInput = document.getElementById('pin-login-pin');
+  const pinSubmit = document.getElementById('pin-login-submit');
+
+  function renderPinLogin() {
+    pinBox.classList.toggle('is-hidden', !pinUnlock.isSetUp());
+  }
+
+  async function pinLogin() {
     errorEl.classList.add('is-hidden');
+    const pin = pinInput.value.trim();
+    if (!pin) { showError('Enter your PIN.'); pinInput.focus(); return; }
     const contextError = e2eSecureContextError();
     if (contextError) { showError(contextError); return; }
-    button.disabled = true;
+    pinSubmit.disabled = true;
     try {
-      const { authKeyHex, wrapKeyB64 } = await deviceUnlock.unlock(username);
-      const { res, data } = await e2ePostJson(form.action || window.location.pathname, {
-        username, auth_key: authKeyHex,
-      });
-      if (res.status === 401) {
-        deviceUnlock.remove(username);
-        renderDeviceLogin();
-        showError('The saved fingerprint sign-in no longer matches this account and was removed. ' +
-                  'Sign in with your password and set it up again on the Keys page.');
-        return;
-      }
-      if (!res.ok || data.status !== 'ok') {
-        showError(data.error || `Login failed (${res.status})`);
-        return;
-      }
-      e2e.saveSessionWrapKey(wrapKeyB64);
-      window.location.href = data.redirect;
+      const { redirect } = await e2ePinSignIn(pin, form.action || window.location.pathname);
+      pinInput.value = '';
+      window.location.href = redirect;
     } catch (err) {
+      pinInput.value = '';
       showError(err.name === 'NotAllowedError'
         ? 'Fingerprint check cancelled.'
-        : `Fingerprint sign-in failed: ${err.message}`);
+        : err instanceof PinError ? err.message : `Fingerprint sign-in failed: ${err.message}`);
+      renderPinLogin(); // turned off after too many wrong PINs
     } finally {
-      button.disabled = false;
+      pinSubmit.disabled = false;
     }
   }
 
-  function renderDeviceLogin() {
-    const box = document.getElementById('device-login');
-    const buttons = document.getElementById('device-login-buttons');
-    const usernames = (enclaveApp || window.PublicKeyCredential) ? deviceUnlock.enrolledUsernames() : [];
-    buttons.replaceChildren(...usernames.map((username) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn device-unlock-btn';
-      button.textContent = `👆 Sign in as ${username} with fingerprint`;
-      button.addEventListener('click', () => deviceLogin(username, button));
-      return button;
-    }));
-    box.classList.toggle('is-hidden', usernames.length === 0);
+  pinSubmit.addEventListener('click', pinLogin);
+  pinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pinLogin(); } });
+  renderPinLogin();
+  if (sessionStorage.getItem('e2e_pin_wiped')) {
+    // Set by the unlock prompt before it signed out (see base.html).
+    sessionStorage.removeItem('e2e_pin_wiped');
+    showError('Too many wrong PINs: you were signed out, and fingerprint + PIN was turned off on this ' +
+              'device for all accounts. Sign in with your password.');
   }
-  renderDeviceLogin();
+  if (!pinBox.classList.contains('is-hidden')) pinInput.focus();
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();

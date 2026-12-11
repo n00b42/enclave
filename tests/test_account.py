@@ -45,6 +45,16 @@ def test_logout_kills_copied_cookie(app, client, make_user, login):
     assert thief.get('/dashboard').status_code == 302  # signed cookie is valid, session is not
 
 
+def test_login_while_signed_in_switches_account(client, make_user, login):
+    alice, bob = make_user('alice'), make_user('bob')
+    login(client, 'alice')
+    assert login(client, 'bob', 'wrong password').status_code == 401
+    assert UserSession.query.one().user_id == alice.id  # failed switch keeps the session
+    assert login(client, 'bob').status_code == 200
+    assert UserSession.query.one().user_id == bob.id  # alice's session ended
+    assert 'Welcome, bob!' in client.get('/dashboard').get_data(as_text=True)
+
+
 def test_revoke_one_device_and_all_others(app, make_user, login):
     make_user('alice')
     phone, laptop, tablet = app.test_client(), app.test_client(), app.test_client()

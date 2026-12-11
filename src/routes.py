@@ -260,6 +260,9 @@ def login():
         return json_error('Invalid username or password', 401)
 
     throttle_clear(rules[1][0])
+    # Signing in while signed in (the PIN of another account in the unlock
+    # prompt switches accounts): end the old session, don't leave it behind.
+    sessions.revoke_current()
     start_session(user)
     return jsonify({'status': 'ok', 'redirect': url_for('gallery.dashboard')})
 
