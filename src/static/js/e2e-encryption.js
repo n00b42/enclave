@@ -760,9 +760,9 @@ async function e2ePostJson(url, body) {
  *   • filler i = HKDF(device secret, i): setup finds a free slot without
  *     knowing the PINs of the other accounts.
  * No Argon2 on the PIN: guessing it needs the device secret, i.e. the
- * fingerprint, for every try. PIN_MAX_FAILURES wrong PINs in a row (counted
- * across reloads) delete the table and the device secret: every account then
- * needs its password again.
+ * fingerprint. PIN_MAX_FAILURES wrong PINs in a row (counted across
+ * fingerprint checks and reloads) delete the table and the device secret:
+ * every account then needs its password again.
  *
  * Anyone who can pass the device's fingerprint check AND knows a PIN can sign
  * in to that PIN's account on this device, like a saved password.
@@ -1088,50 +1088,64 @@ class PinUnlock {
   }
 
   /**
-   * Fingerprint check, then the PIN picks the account → { username, authKeyHex,
-   * wrapKeyB64, discard() }. discard() removes that slot (if its keys are out of date).
-   * Throws NotAllowedError if the fingerprint check is cancelled (not counted),
-   * WrongPin (err.attemptsLeft) or, after PIN_MAX_FAILURES wrong PINs in a row, PinWiped.
+   * Fingerprint check → a session that tries PINs: { tryPin(pin), close() }.
+   * Throws NotAllowedError if the check is cancelled.
+   *   tryPin(pin) → { username, authKeyHex, wrapKeyB64, discard() } for the
+   *   account the PIN belongs to; discard() removes that slot (keys out of date).
+   *   Otherwise throws WrongPin (err.attemptsLeft) or, after PIN_MAX_FAILURES
+   *   wrong PINs in a row (across sessions and reloads), PinWiped.
+   * close() forgets the device keys; call it when the PIN dialog goes away.
    */
-  async unlock(pin) {
+  async open() {
     const table = this._load();
     if (!table) throw new PinError('Fingerprint + PIN is not set up on this device.', 'PinNotSetUp');
-    const keys = await this._keys(await this._secret(table));
-    // Counted before trying, so closing the app in between doesn't reset the count.
-    table.failures = (Number(table.failures) || 0) + 1;
-    this._save(table);
-
-    const slotKey = await keys.slotKey(String(pin));
-    for (let i = 0; i < PIN_SLOTS; i++) {
-      const found = await this._open(slotKey, table.slots[i]);
-      if (!found) continue;
-      table.failures = 0;
-      this._save(table);
-      const discard = async () => {
+    let keys = await this._keys(await this._secret(table));
+    const closed = () => new PinError('Confirm with your fingerprint again.', 'PinClosed');
+    return {
+      tryPin: async (pin) => {
+        if (!keys) throw closed();
         const current = this._load();
-        if (!current) return;
-        current.slots[i] = e2e._buf2b64(await keys.filler(i));
+        if (!current) { keys = null; throw closed(); }
+        // Counted before trying, so closing the app in between doesn't reset the count.
+        current.failures = (Number(current.failures) || 0) + 1;
         this._save(current);
-      };
-      return { ...found, discard };
-    }
 
-    if (table.failures >= PIN_MAX_FAILURES) {
-      this.wipe();
-      throw new PinError('Too many wrong PINs: fingerprint + PIN was turned off on this device for all accounts. ' +
-                         'Sign in with your password.', 'PinWiped');
-    }
-    const left = PIN_MAX_FAILURES - table.failures;
-    const error = new PinError(`Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 'WrongPin');
-    error.attemptsLeft = left;
-    throw error;
+        const slotKey = await keys.slotKey(String(pin));
+        for (let i = 0; i < PIN_SLOTS; i++) {
+          const found = await this._open(slotKey, current.slots[i]);
+          if (!found) continue;
+          current.failures = 0;
+          this._save(current);
+          const slotKeys = keys;
+          const discard = async () => {
+            const latest = this._load();
+            if (!latest) return;
+            latest.slots[i] = e2e._buf2b64(await slotKeys.filler(i));
+            this._save(latest);
+          };
+          return { ...found, discard };
+        }
+
+        if (current.failures >= PIN_MAX_FAILURES) {
+          keys = null;
+          this.wipe();
+          throw new PinError('Too many wrong PINs: fingerprint + PIN was turned off on this device for all accounts. ' +
+                             'Sign in with your password.', 'PinWiped');
+        }
+        const left = PIN_MAX_FAILURES - current.failures;
+        const error = new PinError(`Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`, 'WrongPin');
+        error.attemptsLeft = left;
+        throw error;
+      },
+      close: () => { keys = null; },
+    };
   }
 }
 
 const pinUnlock = new PinUnlock();
 
 /**
- * Fingerprint + PIN → signed in. The PIN picks the account:
+ * PIN (in an open PinUnlock session) → signed in. The PIN picks the account:
  *   • it belongs to `currentUsername` (unlock prompt of a signed-in page):
  *     returns { wrapKeyB64, discard } without a server request;
  *   • any other account: signs in to it at `loginUrl` (the server ends the
@@ -1139,8 +1153,8 @@ const pinUnlock = new PinUnlock();
  * A slot whose keys no longer work (password changed) is removed (PinStale).
  * Errors carry a message for the user that never names an account.
  */
-async function e2ePinSignIn(pin, loginUrl, currentUsername = null) {
-  const slot = await pinUnlock.unlock(pin);
+async function e2ePinSignIn(session, pin, loginUrl, currentUsername = null) {
+  const slot = await session.tryPin(pin);
   if (currentUsername && slot.username === e2e.normalizeUsername(currentUsername)) {
     return { wrapKeyB64: slot.wrapKeyB64, discard: slot.discard };
   }

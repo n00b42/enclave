@@ -227,7 +227,8 @@ header nav a:hover {
     cursor: pointer;
 }
 
-#key-modal-overlay {
+#key-modal-overlay,
+#pin-modal-overlay {
     display: none;
     position: fixed;
     inset: 0;
@@ -237,11 +238,13 @@ header nav a:hover {
     justify-content: center;
 }
 
-#key-modal-overlay.active {
+#key-modal-overlay.active,
+#pin-modal-overlay.active {
     display: flex;
 }
 
-#key-modal {
+#key-modal,
+#pin-modal {
     background: var(--surface-elevated);
     border-radius: var(--radius);
     padding: 36px;
@@ -250,21 +253,24 @@ header nav a:hover {
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
 }
 
-#key-modal h3 {
+#key-modal h3,
+#pin-modal h3 {
     margin-bottom: 10px;
     color: var(--ink);
     font-size: 20px;
     font-family: 'Space Grotesk', ui-sans-serif, sans-serif;
 }
 
-#key-modal p {
+#key-modal p,
+#pin-modal p {
     color: var(--muted);
     font-size: 15px;
     margin-bottom: 20px;
     line-height: 1.5;
 }
 
-#key-modal input {
+#key-modal input,
+#pin-modal input {
     width: 100%;
     padding: 11px 12px;
     border: 1px solid var(--line);
@@ -275,12 +281,14 @@ header nav a:hover {
     color: var(--ink);
 }
 
-#key-modal .modal-actions {
+#key-modal .modal-actions,
+#pin-modal .modal-actions {
     display: flex;
     gap: 10px;
 }
 
-#key-modal-error {
+#key-modal-error,
+#pin-modal-error {
     color: var(--error-text);
     font-size: 13px;
     margin-bottom: 10px;
@@ -296,8 +304,8 @@ header nav a:hover {
  * background (app switcher thumbnail), everything except the unlock dialog is
  * invisible. visibility (not display) keeps the layout and scroll position.
  */
-html.app-locked body > :not(#key-modal-overlay),
-html.app-locked body > :not(#key-modal-overlay) * {
+html.app-locked body > :not(#key-modal-overlay):not(#pin-modal-overlay),
+html.app-locked body > :not(#key-modal-overlay):not(#pin-modal-overlay) * {
     visibility: hidden !important;
 }
 
@@ -563,7 +571,8 @@ a:hover {
         max-width: none;
     }
 
-    #key-modal {
+    #key-modal,
+    #pin-modal {
         padding: 24px;
     }
 }

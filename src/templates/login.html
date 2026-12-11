@@ -8,14 +8,9 @@
         <h2>Welcome Back</h2>
         <div id="login-error" class="alert error is-hidden" role="alert"></div>
         {# Fingerprint + PIN: the same for every device that has it, never lists accounts.
-           Not a form with a password field, so password managers don't offer to save the PIN. #}
+           The fingerprint check starts by itself; the PIN is asked in #pin-modal (base.html). #}
         <div id="pin-login" class="device-login is-hidden">
-            <div class="form-group">
-                <label for="pin-login-pin">PIN</label>
-                <input type="text" id="pin-login-pin" class="pin-input" inputmode="numeric" maxlength="12"
-                       autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true">
-            </div>
-            <button type="button" id="pin-login-submit" class="btn device-unlock-btn">👆 Unlock with fingerprint</button>
+            <button type="button" id="pin-login-submit" class="btn device-unlock-btn">👆 Fingerprint + PIN</button>
             <p class="device-login-or">or sign in with your password</p>
         </div>
         <form id="login-form" method="POST" class="form-centered" novalidate>
@@ -47,11 +42,12 @@
   }
 
   // ── Fingerprint + PIN sign-in (set up per device on the Account page) ──
-  // The PIN picks the account; the login request is the same as with a
-  // password (and rate limited the same way). See PinUnlock in e2e-encryption.js.
+  // Starts by itself when the page opens; the PIN picks the account. The login
+  // request is the same as with a password (and rate limited the same way).
+  // See PinUnlock in e2e-encryption.js and enclavePinUnlock in base.html.
   const pinBox = document.getElementById('pin-login');
-  const pinInput = document.getElementById('pin-login-pin');
-  const pinSubmit = document.getElementById('pin-login-submit');
+  const pinButton = document.getElementById('pin-login-submit');
+  const loginUrl = form.action || window.location.pathname;
 
   function renderPinLogin() {
     pinBox.classList.toggle('is-hidden', !pinUnlock.isSetUp());
@@ -59,36 +55,33 @@
 
   async function pinLogin() {
     errorEl.classList.add('is-hidden');
-    const pin = pinInput.value.trim();
-    if (!pin) { showError('Enter your PIN.'); pinInput.focus(); return; }
     const contextError = e2eSecureContextError();
     if (contextError) { showError(contextError); return; }
-    pinSubmit.disabled = true;
+    pinButton.disabled = true;
     try {
-      const { redirect } = await e2ePinSignIn(pin, form.action || window.location.pathname);
-      pinInput.value = '';
-      window.location.href = redirect;
-    } catch (err) {
-      pinInput.value = '';
-      showError(err.name === 'NotAllowedError'
-        ? 'Fingerprint check cancelled.'
-        : err instanceof PinError ? err.message : `Fingerprint sign-in failed: ${err.message}`);
-      renderPinLogin(); // turned off after too many wrong PINs
+      const result = await enclavePinUnlock(async (session, pin) => {
+        const { redirect } = await e2ePinSignIn(session, pin, loginUrl);
+        window.location.href = redirect;
+        await new Promise(() => {}); // leaving the page
+      });
+      if (result.error) showError(result.error);
+      if (result.password) document.getElementById('username').focus();
     } finally {
-      pinSubmit.disabled = false;
+      pinButton.disabled = false;
+      renderPinLogin(); // turned off after too many wrong PINs
     }
   }
 
-  pinSubmit.addEventListener('click', pinLogin);
-  pinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pinLogin(); } });
+  pinButton.addEventListener('click', pinLogin);
   renderPinLogin();
   if (sessionStorage.getItem('e2e_pin_wiped')) {
     // Set by the unlock prompt before it signed out (see base.html).
     sessionStorage.removeItem('e2e_pin_wiped');
     showError('Too many wrong PINs: you were signed out, and fingerprint + PIN was turned off on this ' +
               'device for all accounts. Sign in with your password.');
+  } else if (pinUnlock.isSetUp() && !e2eSecureContextError()) {
+    pinLogin();
   }
-  if (!pinBox.classList.contains('is-hidden')) pinInput.focus();
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
