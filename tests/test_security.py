@@ -609,7 +609,9 @@ def test_fingerprint_pin_ui_present(client, make_user, login):
     login(client, 'alice')
     keys_html = client.get('/account').get_data(as_text=True)
     assert 'id="device-panel"' in keys_html and 'pinUnlock.enroll(' in keys_html
-    assert 'id="pin-modal-pin"' in keys_html and 'id="key-modal-device"' in keys_html  # base template
+    # Unlock prompt (base template): PIN dialog, and the fallback button in the password dialog
+    assert 'id="pin-modal-pin"' in keys_html
+    assert 'id="key-modal-device"' in keys_html
 
 
 # ---------------------------------------------------------------------------
