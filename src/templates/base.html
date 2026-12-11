@@ -116,7 +116,7 @@
 <div id="pin-modal-overlay">
     <div id="pin-modal" role="dialog" aria-labelledby="pin-modal-title">
         <h3 id="pin-modal-title">🔢 Enter your PIN</h3>
-        <input type="text" id="pin-modal-pin" class="pin-input" placeholder="PIN" inputmode="numeric" maxlength="12"
+        <input type="text" id="pin-modal-pin" class="pin-input" aria-label="PIN, 4 digits"
                autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true">
         <div id="pin-modal-error"></div>
         <div class="modal-actions">
@@ -181,12 +181,43 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   });
 })();
 
-// PIN fields (.pin-input) are text inputs masked with CSS, so password managers
-// don't offer to save PINs. Where the masking isn't supported, never show a PIN
-// in clear: fall back to a password field.
-if (!CSS.supports('-webkit-text-security', 'disc')) {
-  for (const input of document.querySelectorAll('.pin-input')) input.type = 'password';
-}
+// PIN fields (<input class="pin-input">): exactly PIN_LENGTH digits, shown as
+// a row of dots that fill as digits are typed (the digits are never shown).
+// The input stays the real control (focus, numeric keyboard, value), invisible
+// on top of the dots. It is a text input, not a password field, so password
+// managers don't offer to save PINs. Typing the last digit fires 'pin-complete'.
+(() => {
+  const valueProp = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  for (const input of document.querySelectorAll('input.pin-input')) {
+    input.maxLength = PIN_LENGTH;
+    input.inputMode = 'numeric';
+    const field = document.createElement('div');
+    field.className = 'pin-field';
+    const dots = Array.from({ length: PIN_LENGTH }, () => {
+      const dot = document.createElement('span');
+      dot.className = 'pin-dot';
+      return dot;
+    });
+    input.before(field);
+    field.append(...dots, input);
+    const render = () => {
+      const typed = valueProp.get.call(input).length;
+      dots.forEach((dot, i) => dot.classList.toggle('filled', i < typed));
+    };
+    // Pages clear the field by assigning .value: keep the dots in step.
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get() { return valueProp.get.call(this); },
+      set(value) { valueProp.set.call(this, value); render(); },
+    });
+    input.addEventListener('input', () => {
+      const digits = input.value.replace(/[^0-9]/g, '').slice(0, PIN_LENGTH);
+      if (digits !== input.value) input.value = digits; else render();
+      if (digits.length === PIN_LENGTH) input.dispatchEvent(new Event('pin-complete'));
+    });
+    render();
+  }
+})();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fingerprint + PIN (login page and unlock prompt; see PinUnlock in
@@ -279,6 +310,7 @@ function enclavePinDialog(session, handle) {
       submit.removeEventListener('click', onSubmit);
       passwordBtn.removeEventListener('click', onPassword);
       input.removeEventListener('keydown', onKeydown);
+      input.removeEventListener('pin-complete', onComplete);
       removeEventListener('enclave-hidden', onHidden);
       overlay.classList.remove('active');
       input.value = '';
@@ -287,7 +319,7 @@ function enclavePinDialog(session, handle) {
     async function onSubmit() {
       if (busy) return;
       const pin = input.value.trim();
-      if (!pin) { showError('Enter your PIN.'); input.focus(); return; }
+      if (!pinUnlock.validPin(pin)) { showError(`Enter your ${PIN_LENGTH}-digit PIN.`); input.focus(); return; }
       busy = true;
       submit.disabled = passwordBtn.disabled = true;
       try {
@@ -310,12 +342,14 @@ function enclavePinDialog(session, handle) {
     }
     function onPassword() { finish({ ok: false, password: true }); }
     function onKeydown(e) { if (e.key === 'Enter') onSubmit(); }
+    function onComplete() { onSubmit(); } // the last digit submits
     // In the background: close (a running sign-in may still navigate away).
     function onHidden() { if (busy) hiddenMeanwhile = true; else finish('hidden'); }
 
     submit.addEventListener('click', onSubmit);
     passwordBtn.addEventListener('click', onPassword);
     input.addEventListener('keydown', onKeydown);
+    input.addEventListener('pin-complete', onComplete);
     addEventListener('enclave-hidden', onHidden);
     input.value = '';
     showError('');

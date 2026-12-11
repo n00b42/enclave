@@ -771,8 +771,7 @@ const PIN_UNLOCK_STORAGE = 'e2e_pin_unlock_v1';
 const PIN_SLOTS = 8;
 const PIN_SLOT_PLAIN = 256;
 const PIN_SLOT_SIZE = 16 + 12 + PIN_SLOT_PLAIN + 16;
-const PIN_MIN_LENGTH = 4;
-const PIN_MAX_LENGTH = 12;
+const PIN_LENGTH = 4; // digits, exactly (the PIN fields show this many dots)
 const PIN_MAX_FAILURES = 3;
 const PIN_APP_ALIAS = 'enclave:device'; // ':' can't occur in usernames (the old per-account aliases)
 const PIN_LEGACY_STORAGE = ['e2e_device_unlock_v1', 'e2e_app_unlock_v1'];
@@ -951,7 +950,7 @@ class PinUnlock {
   }
 
   validPin(pin) {
-    return new RegExp(`^[0-9]{${PIN_MIN_LENGTH},${PIN_MAX_LENGTH}}$`).test(String(pin));
+    return new RegExp(`^[0-9]{${PIN_LENGTH}}$`).test(String(pin));
   }
 
   /** Delete the table and the device secret: fingerprint + PIN is off for every account. */
@@ -1029,7 +1028,7 @@ class PinUnlock {
    * have verified that authKeyHex/wrapKeyB64 belong to the account.
    */
   async enroll(username, authKeyHex, wrapKeyB64, pin) {
-    if (!this.validPin(pin)) throw new PinError(`The PIN must be ${PIN_MIN_LENGTH}-${PIN_MAX_LENGTH} digits.`, 'PinInvalid');
+    if (!this.validPin(pin)) throw new PinError(`The PIN must be ${PIN_LENGTH} digits.`, 'PinInvalid');
     const name = e2e.normalizeUsername(username);
     let table = this._load();
     let secret;

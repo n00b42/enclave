@@ -80,15 +80,23 @@
             password again.
         </p>
         <p id="device-status">Checking this device…</p>
-        <div id="device-enable" class="device-enable-row is-hidden">
-            <input type="password" id="device-password" placeholder="Your password"
-                   autocomplete="current-password">
-            <input type="text" id="device-pin" class="pin-input" placeholder="New PIN (4–12 digits)"
-                   inputmode="numeric" maxlength="12" autocomplete="off" autocapitalize="none"
-                   spellcheck="false" data-1p-ignore data-lpignore="true">
-            <input type="text" id="device-pin-confirm" class="pin-input" placeholder="Repeat PIN"
-                   inputmode="numeric" maxlength="12" autocomplete="off" autocapitalize="none"
-                   spellcheck="false" data-1p-ignore data-lpignore="true">
+        <div id="device-enable" class="device-pin-setup is-hidden">
+            <div class="form-group">
+                <label for="device-password">Your password</label>
+                <input type="password" id="device-password" autocomplete="current-password">
+            </div>
+            <div class="device-pin-pair">
+                <div class="form-group">
+                    <label for="device-pin">New PIN (4 digits)</label>
+                    <input type="text" id="device-pin" class="pin-input" autocomplete="off" autocapitalize="none"
+                           spellcheck="false" data-1p-ignore data-lpignore="true">
+                </div>
+                <div class="form-group">
+                    <label for="device-pin-confirm">Repeat PIN</label>
+                    <input type="text" id="device-pin-confirm" class="pin-input" autocomplete="off"
+                           autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true">
+                </div>
+            </div>
             <button type="button" id="device-enable-btn" class="btn">Set PIN</button>
         </div>
         <div id="device-error" class="alert error is-hidden" role="alert"></div>
@@ -272,7 +280,7 @@
         const password = passwordEl.value;
         const pin = pinEl.value.trim();
         if (!password) { show(errorEl, 'Enter your password to confirm.'); return; }
-        if (!pinUnlock.validPin(pin)) { show(errorEl, `The PIN must be ${PIN_MIN_LENGTH}–${PIN_MAX_LENGTH} digits.`); return; }
+        if (!pinUnlock.validPin(pin)) { show(errorEl, `The PIN must be ${PIN_LENGTH} digits.`); return; }
         if (pin !== pinConfirmEl.value.trim()) { show(errorEl, 'The PINs do not match.'); return; }
         enableBtn.disabled = true;
         try {
@@ -304,6 +312,7 @@
     for (const el of [passwordEl, pinEl, pinConfirmEl]) {
         el.addEventListener('keydown', (e) => { if (e.key === 'Enter') enable(); });
     }
+    pinEl.addEventListener('pin-complete', () => pinConfirmEl.focus());
     removeBtn.addEventListener('click', async () => {
         show(errorEl, ''); show(successEl, '');
         if (!window.confirm('Remove this account from fingerprint + PIN on this device? ' +
